@@ -56,7 +56,8 @@ const BODY_LIMIT_BYTES = 256 * 1024
  * check can hold the two together: a key added to the picker but not here (or
  * the other way round) fails `scripts/check-host.mjs`.
  */
-export const STORE_KEYS = ['ui', 'delivery', 'turbo', 'quick', 'autoPaste', 'frame', 'preset', 'presets', 'tips', 'notes', 'stats']
+const ANSWER_COLOR_IDS = ['rose', 'plum', 'indigo', 'azure', 'teal', 'jade']
+export const STORE_KEYS = ['ui', 'delivery', 'turbo', 'quick', 'autoPaste', 'frame', 'answerColor', 'preset', 'presets', 'tips', 'notes', 'stats']
 
 /** Cap on the idle lines a record may carry, in entries. */
 const MAX_STORE_TIPS = 50
@@ -160,6 +161,10 @@ function pickStore(value) {
   }
   // The floating-window border width, in px; the browser half offers 0–3.
   if (Number.isInteger(source.frame) && source.frame >= 0 && source.frame <= 3) store.frame = source.frame
+  // The answer colour id; the list must match ANSWER_COLORS in the client half.
+  if (typeof source.answerColor === 'string' && ANSWER_COLOR_IDS.includes(source.answerColor)) {
+    store.answerColor = source.answerColor
+  }
   if (typeof source.preset === 'string' && source.preset !== '') store.preset = source.preset
   if (Array.isArray(source.presets)) store.presets = source.presets
   if (Array.isArray(source.tips)) {

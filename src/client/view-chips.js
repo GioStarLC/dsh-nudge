@@ -181,9 +181,67 @@ import { keepFocus } from './view-parts.js'
         }
       }
 
+      /** One 12px stroke glyph, drawn in a half's hit area and revealed on hover. */
+      function chipGlyph(half, d) {
+        return h(
+          'svg',
+          {
+            className: `dsh-nudge-chip-ico ${half}`,
+            viewBox: '0 0 12 12',
+            width: 10,
+            height: 10,
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': 1.6,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            'aria-hidden': 'true',
+          },
+          h('path', { d }),
+        )
+      }
+
+      /** One half of a resting chip: a hit area that only shows its glyph on hover. */
+      function chipHalf(preset, half, label, d, onClick) {
+        return h(
+          'button',
+          {
+            key: half,
+            type: 'button',
+            className: `dsh-nudge-chip-side ${half}`,
+            'aria-label': `${label}：${preset.label}`,
+            onMouseDown: keepFocus,
+            onClick,
+          },
+          chipGlyph(half, d),
+        )
+      }
+
+      /**
+       * A resting chip: the name alone, with two half-width hit areas that show
+       * their glyphs only on hover. The left half writes the prompt into the
+       * draft; the right half appends it and sends. The pill never changes size,
+       * so the row never moves.
+       */
+      function chipPill(preset, active, t, props) {
+        return h(
+          'span',
+          {
+            key: preset.id,
+            'data-preset-id': preset.id,
+            className: `dsh-nudge-chip dsh-nudge-chip-pill${active ? ' active' : ''}`,
+            title: `${preset.label}\n${preset.text}`,
+          },
+          h('span', { className: 'dsh-nudge-chip-label' }, preset.label),
+          chipHalf(preset, 'l', t('insert'), 'M6 2.5v7M2.5 6h7', () => props.onWrite(preset.id)),
+          chipHalf(preset, 'r', t('sendPrompt'), 'M6 9.5V2.5M2.8 5.6 6 2.4l3.2 3.2', () => props.onSend(preset.id)),
+        )
+      }
+
       /**
        * The quick-input row: one chip per enabled entry, plus the add and edit
-       * chips. In edit mode a chip is a drag handle: a press starts a drag, a
+       * chips. At rest a chip is a name with two halves that name themselves on
+       * hover. In edit mode a chip is a drag handle: a press starts a drag, a
        * release without movement opens that entry, and Enter/left/right do the
        * same from the keyboard. The row itself never reorders mid-drag; the drop
        * commits once.
@@ -199,28 +257,28 @@ import { keepFocus } from './view-parts.js'
               'aria-label': t('preset'),
             },
             ...props.presets.map((preset) =>
-              h(
-                'button',
-                {
-                  key: preset.id,
-                  type: 'button',
-                  'data-preset-id': preset.id,
-                  className: `dsh-nudge-chip${props.activeId === preset.id ? ' active' : ''}${
-                    props.editing ? ' dsh-nudge-chip-drag' : ''
-                  }${props.editingId === preset.id ? ' editing' : ''}`,
-                  title: props.editing ? t('editChipHint') : preset.text,
-                  'aria-label': props.editing ? `${t('editPreset')}：${preset.label}` : undefined,
-                  onMouseDown: keepFocus,
-                  onPointerDown: props.editing ? (event) => props.onBeginDrag(event, preset) : keepFocus,
-                  onPointerMove: props.editing ? props.onMoveDrag : undefined,
-                  onPointerUp: props.editing ? (event) => props.onEndDrag(event, true) : undefined,
-                  onPointerCancel: props.editing ? (event) => props.onEndDrag(event, false) : undefined,
-                  onClick: props.editing ? undefined : () => props.onSelect(preset.id),
-                  // Keys do what the pointer does: Enter opens the entry, the
-                  // arrows hand it to its neighbour. A drag release also fires
-                  // a click, so the pointer path stays off `onClick` on purpose.
-                  onKeyDown: props.editing
-                    ? (event) => {
+              props.editing
+                ? h(
+                    'button',
+                    {
+                      key: preset.id,
+                      type: 'button',
+                      'data-preset-id': preset.id,
+                      className: `dsh-nudge-chip${props.activeId === preset.id ? ' active' : ''} dsh-nudge-chip-drag${
+                        props.editingId === preset.id ? ' editing' : ''
+                      }`,
+                      title: t('editChipHint'),
+                      'aria-label': `${t('editPreset')}：${preset.label}`,
+                      onMouseDown: keepFocus,
+                      onPointerDown: (event) => props.onBeginDrag(event, preset),
+                      onPointerMove: props.onMoveDrag,
+                      onPointerUp: (event) => props.onEndDrag(event, true),
+                      onPointerCancel: (event) => props.onEndDrag(event, false),
+                      // Keys do what the pointer does: Enter opens the entry,
+                      // the arrows hand it to its neighbour. A drag release
+                      // also fires a click, so the pointer path stays off
+                      // `onClick` on purpose.
+                      onKeyDown: (event) => {
                         if (event.key === 'Enter' || event.key === ' ') {
                           event.preventDefault()
                           props.onEdit(preset.id)
@@ -233,21 +291,14 @@ import { keepFocus } from './view-parts.js'
                         const to = from + (event.key === 'ArrowRight' ? 1 : -1)
                         if (from < 0 || to < 0 || to >= live.length) return
                         props.onMoveBeside(preset.id, live[to], event.key === 'ArrowRight')
-                      }
-                    : undefined,
-                  onDoubleClick: props.editing
-                    ? undefined
-                    : props.onRun
-                      ? () => props.onRun(preset.id)
-                      : undefined,
-                },
-                props.editing
-                  ? [
+                      },
+                    },
+                    [
                       h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
                       preset.label,
-                    ]
-                  : preset.label,
-              ),
+                    ],
+                  )
+                : chipPill(preset, props.activeId === preset.id, t, props),
             ),
             props.caretStyle === null
               ? null

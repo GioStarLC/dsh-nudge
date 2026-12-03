@@ -105,15 +105,21 @@ import { h } from './react.js'
 
       /**
        * The selection card: the note field (with the copy icon on its right),
-       * then the order the buttons were asked for — the answer shortcut, the two
-       * verdicts, and the note that commits whatever was typed. The verdicts
-       * carry a glyph so the two stay apart without relying on colour alone.
+       * then the answer shortcut and the two verdicts. The verdicts carry a
+       * glyph so the two stay apart without relying on colour alone.
+       *
+       * The shortcut switches with the field: with words typed in it, the card
+       * is being used to ask something, so the same button commits those words
+       * as an ordinary note; only an empty field marks the selection as the
+       * answer. One button, because the two outcomes never apply at once.
+       *
        * It deliberately does not repeat the quoted passage; the highlight is
        * where the passage lives.
        */
       function CaptureCard(props) {
         const { t } = props
         const copy = props.copy ?? ''
+        const typed = typeof props.note === 'string' && props.note.trim() !== ''
         return popupFrame({
           key: props.key,
           t,
@@ -153,11 +159,11 @@ import { h } from './react.js'
                 {
                   type: 'button',
                   className: 'dsh-nudge-popup-answer',
-                  title: t('asAnswerHint'),
-                  'aria-label': t('asAnswerHint'),
-                  onClick: props.onAnswer,
+                  title: typed ? `${t('addAnnotation')} (Enter)` : t('asAnswerHint'),
+                  'aria-label': typed ? `${t('addAnnotation')} (Enter)` : t('asAnswerHint'),
+                  onClick: typed ? props.onSubmit : props.onAnswer,
                 },
-                t('asAnswer'),
+                typed ? t('addAnnotation') : t('asAnswer'),
               ),
               h(
                 'button',
@@ -183,16 +189,6 @@ import { h } from './react.js'
                 h('span', { key: 'sym', className: 'dsh-nudge-popup-sym', 'aria-hidden': true }, '✕'),
                 t('disagree'),
               ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-nudge-popup-note',
-                  title: `${t('addAnnotation')} (Enter)`,
-                  onClick: props.onSubmit,
-                },
-                t('addAnnotation'),
-              ),
             ),
           ],
         })
@@ -202,6 +198,13 @@ import { h } from './react.js'
        * The in-place editor for one collected note, hung off the passage (or
        * tray row) that was clicked. It owns the edit, so the window never has
        * to unfold or grow for it.
+       *
+       * Its body is the capture card's, with the stored note already in the
+       * field: one field, one filled commit, nothing else. The passage is not
+       * repeated — the highlight is the passage, exactly as on the capture
+       * card — and no key legend is spelled out under the actions; Escape and a
+       * press outside still leave. Removal stays, but at the far end of the row
+       * so it is never the button beside 保存.
        */
       function EditCard(props) {
         const { t } = props
@@ -211,7 +214,6 @@ import { h } from './react.js'
           style: props.style,
           className: 'dsh-nudge-edit-popup',
           children: [
-            h('div', { key: 'quote', className: 'dsh-nudge-annotation-quote dsh-nudge-edit-quote' }, props.quote),
             noteField({
               t,
               inputRef: props.inputRef,
@@ -227,22 +229,20 @@ import { h } from './react.js'
               { key: 'actions', className: 'dsh-nudge-popup-row' },
               h(
                 'button',
-                { type: 'button', className: 'dsh-nudge-edit-delete', onClick: props.onDelete },
-                t('deleteAnnotation'),
-              ),
-              h('button', { type: 'button', onClick: props.onDismiss }, t('dismissAnnotation')),
-              h(
-                'button',
                 {
                   type: 'button',
                   className: 'dsh-nudge-popup-save',
-                  title: `${t('saveAnnotation')} (Enter)`,
+                  title: t('saveAnnotation'),
                   onClick: props.onSubmit,
                 },
                 t('saveAnnotation'),
               ),
+              h(
+                'button',
+                { type: 'button', className: 'dsh-nudge-edit-delete', onClick: props.onDelete },
+                t('deleteAnnotation'),
+              ),
             ),
-            h('div', { key: 'hint', className: 'dsh-nudge-popup-hint' }, h('span', null, t('editNoteHint'))),
           ],
         })
       }

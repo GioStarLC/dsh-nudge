@@ -183,7 +183,7 @@ const SCENES = {
           getBoundingClientRect: () => ({ left: 120, top: 300, right: 420, bottom: 322, width: 300, height: 22 }),
         }),
       })
-      b.runtime.captureSelection()
+      b.runtime.captureSelection({ x: 400, y: 320 })
       await tick()
       return { view: 'shell.overlay', width: 720, height: 460 }
     },

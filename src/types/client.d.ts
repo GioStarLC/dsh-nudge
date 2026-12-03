@@ -148,6 +148,7 @@ interface NudgeSettingsState {
   autoPaste: boolean
   deliveryOverride: 'followup' | 'steer'
   frame: number
+  answerColor: string
   presetId: string
   presets: NudgePreset[]
   tips: string[]

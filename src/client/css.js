@@ -5,7 +5,7 @@
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
-import { Z_INDEX } from './constants.js'
+import { ANSWER_COLORS, DEFAULT_ANSWER_COLOR, Z_INDEX } from './constants.js'
 import { clamp } from './geometry.js'
 
     /**
@@ -16,9 +16,22 @@ import { clamp } from './geometry.js'
      */
     const OFFICIAL_SELECTION_CSS = '[data-text-interaction-surface]{display:none!important}'
 
+    /**
+     * The chosen answer colour, handed to the whole page.
+     *
+     * The highlight paints transcript text outside this plugin's own tree, so
+     * the variables have to sit on the root rather than on a window selector;
+     * the button reads the same pair from there.
+     */
+    function answerColorRule(id) {
+      const color = ANSWER_COLORS.find((item) => item.id === id) ?? ANSWER_COLORS.find((item) => item.id === DEFAULT_ANSWER_COLOR)
+      return `:root{--dsh-nudge-answer-bg:${color.bg};--dsh-nudge-answer-fg:${color.fg};--dsh-nudge-answer-fill:${color.fill};--dsh-nudge-answer-fill-fg:#fff}`
+    }
+
     /** The hide rule, appended to the window stylesheet while quick notes are on. */
-    function viewCss(quick) {
-      return quick === true ? `${CSS}\n${OFFICIAL_SELECTION_CSS}` : CSS
+    function viewCss(quick, answerColor) {
+      const base = `${CSS}\n${answerColorRule(answerColor)}`
+      return quick === true ? `${base}\n${OFFICIAL_SELECTION_CSS}` : base
     }
 
     const CSS = `
@@ -64,6 +77,7 @@ import { clamp } from './geometry.js'
 .dsh-nudge-chip.active{background:var(--dn-accent-soft);border-color:var(--dn-accent-line);color:var(--dn-accent);font-weight:600}
 .dsh-nudge-chip.dsh-nudge-chip-add{border-style:dashed;color:var(--dn-accent)}
 .dsh-nudge-chip.dsh-nudge-chip-edit{border-style:dashed;color:var(--dn-accent)}
+.dsh-nudge-swatch{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(15,23,42,.16)}
 /* Edit mode: a chip is a handle and a target, so the pointer owns its motion
    and text selection stays out of the way. */
 .dsh-nudge-presets.editing .dsh-nudge-chip{touch-action:none}
@@ -77,6 +91,20 @@ import { clamp } from './geometry.js'
 .dsh-nudge-chip.dsh-nudge-chip-drag{position:relative;z-index:1;will-change:transform}
 .dsh-nudge-chip.dsh-nudge-chip-drag.dragging{z-index:3;cursor:grabbing;border-color:var(--dn-accent-line);background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 22px -10px rgba(15,23,42,.55)}
 .dsh-nudge-chip.dsh-nudge-chip-drag.editing{border-color:var(--dn-accent-line);background:var(--dn-accent-soft);color:var(--dn-accent)}
+
+/* A resting chip: the name alone, two halves that show their glyphs on hover. */
+.dsh-nudge-chip-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:0 16px}
+.dsh-nudge-chip-pill .dsh-nudge-chip-label{flex:0 1 auto;min-width:0;max-width:4.6em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+.dsh-nudge-chip-side{position:absolute;top:1px;bottom:1px;width:calc(50% - 1px);padding:0;border:0;border-radius:999px;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer;transition:background .11s ease}
+.dsh-nudge-chip-side.l{left:1px}
+.dsh-nudge-chip-side.r{right:1px}
+.dsh-nudge-chip-side:hover{background:rgba(15,23,42,.07)}
+.dsh-nudge-chip-side:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:-1px}
+.dsh-nudge-chip-ico{position:absolute;top:50%;margin-top:-5px;width:10px;height:10px;color:var(--dsw-alias-label-secondary,#5a5a66);opacity:0;transform:scale(.7);pointer-events:none;transition:opacity .11s ease,transform .15s cubic-bezier(.16,1,.3,1)}
+.dsh-nudge-chip-ico.l{left:3px}
+.dsh-nudge-chip-ico.r{right:3px}
+.dsh-nudge-chip:hover .dsh-nudge-chip-ico,.dsh-nudge-chip:focus-within .dsh-nudge-chip-ico{opacity:1;transform:none;color:var(--dsw-alias-label-primary,#1a1a1a)}
+@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-ico{transition:none;transform:none}}
 .dsh-nudge-quick-add{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
 .dsh-nudge-quick-add-field{display:flex;flex-direction:column;gap:4px}
 .dsh-nudge-quick-add input,.dsh-nudge-quick-add textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
@@ -129,26 +157,25 @@ import { clamp } from './geometry.js'
 .dsh-nudge-popup-copy[data-copied="failed"]{color:var(--dsw-alias-state-error-primary,#c8433c);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 45%,transparent)}
 /* One filled primary (the answer), two soft verdicts, one quiet commit. The
    verdicts also carry a ✓ / ✕ glyph, so they stay apart without leaning on
-   colour alone. Purple matches the answer highlight, so the button and the
-   mark it paints read as the same thing. */
-.dsh-nudge-popup-row .dsh-nudge-popup-answer{border-color:transparent;background:#6f4eea;color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:600}
+   colour alone. The button draws the same colour pair the highlight does, so
+   the two read as one mark. */
+.dsh-nudge-popup-row .dsh-nudge-popup-answer{border-color:transparent;background:var(--dsh-nudge-answer-fill,#7e5690);color:var(--dsh-nudge-answer-fill-fg,#fff);font-weight:600}
 .dsh-nudge-popup-row .dsh-nudge-popup-answer:hover{filter:brightness(1.07)}
 .dsh-nudge-popup-row .dsh-nudge-popup-agree{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#1f8f5f) 30%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#1f8f5f) 11%,transparent);color:var(--dsw-alias-state-success-primary,#1f8f5f)}
 .dsh-nudge-popup-row .dsh-nudge-popup-agree:hover{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#1f8f5f) 18%,transparent)}
 .dsh-nudge-popup-row .dsh-nudge-popup-disagree{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 30%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 10%,transparent);color:var(--dsw-alias-state-error-primary,#c8433c)}
 .dsh-nudge-popup-row .dsh-nudge-popup-disagree:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 17%,transparent)}
-.dsh-nudge-popup-row .dsh-nudge-popup-note{margin-left:auto;border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66)}
-.dsh-nudge-popup-row .dsh-nudge-popup-note:hover{background:var(--dn-hover);color:var(--dsw-alias-label-primary,#1a1a1a)}
 .dsh-nudge-popup-sym{font-size:11px;line-height:1;margin-right:3px;opacity:.9}
-.dsh-nudge-popup-hint{display:flex;justify-content:space-between;gap:8px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary,#5a5a66)}
-.dsh-nudge-popup-hint kbd{font:inherit;padding:0 3px;border:1px solid var(--dn-line);border-radius:4px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 4%,transparent)}
-/* The in-place note editor: the capture card's shape, hung off the passage.
-   It sits fully opaque because it holds a field the user types into, and its
-   field starts two lines tall so a stored note is readable at a glance. */
+/* The in-place note editor: the capture card's body with the stored note in
+   the field. It sits fully opaque because it holds a field the user types
+   into, and its field starts two lines tall so a stored note is readable at a
+   glance. One filled action commits; removal is pushed to the far end of the
+   row, so the button beside the commit is never the destructive one. */
 .dsh-nudge-edit-popup{opacity:1}
-.dsh-nudge-edit-quote{max-height:34px;-webkit-line-clamp:2;min-height:0}
 .dsh-nudge-edit-popup .dsh-nudge-annotation-input{min-height:56px}
-.dsh-nudge-popup-row .dsh-nudge-edit-delete{margin-right:auto;border-color:transparent;background:transparent;color:var(--dsw-alias-state-error-primary,#c8433c)}
+.dsh-nudge-popup-row .dsh-nudge-popup-save{border-color:transparent;background:var(--dn-accent);color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:600}
+.dsh-nudge-popup-row .dsh-nudge-popup-save:hover{filter:brightness(1.07)}
+.dsh-nudge-popup-row .dsh-nudge-edit-delete{margin-left:auto;border-color:transparent;background:transparent;color:var(--dsw-alias-state-error-primary,#c8433c)}
 .dsh-nudge-popup-row .dsh-nudge-edit-delete:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 10%,transparent)}
 .dsh-nudge-annotation-input{width:100%;box-sizing:border-box;min-height:34px;field-sizing:content;max-height:132px;resize:none;overflow-y:auto;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:13px;line-height:20px;padding:7px 10px}
 .dsh-nudge-annotation-input:disabled{opacity:.6;cursor:not-allowed}
@@ -191,10 +218,10 @@ import { clamp } from './geometry.js'
 .dsh-nudge-icon.active{background:var(--dn-accent-soft);color:var(--dn-accent)}
 @keyframes dsh-nudge-attention{0%{box-shadow:inset 0 0 0 0 var(--dn-accent-line);opacity:0}20%{box-shadow:inset 0 0 0 3px var(--dn-accent-soft);opacity:1}100%{box-shadow:inset 0 0 0 0 transparent;opacity:0}}
 .dsh-nudge-attention-ring{position:absolute;inset:0;border-radius:inherit;pointer-events:none;animation:dsh-nudge-attention .9s ease-out}
-::highlight(dsh-nudge-notes){background:#fde68a;color:#1f2937}
+::highlight(dsh-nudge-notes){background:#f9e6bf;color:#2d2d35}
 /* A passage marked as the answer keeps the note's own purple, on a light tint
    so the text under it stays readable in the light theme. */
-::highlight(dsh-nudge-answers){background:var(--dsh-nudge-answer-bg,#ddd6fe);color:var(--dsh-nudge-answer-fg,#1f2937)}
+::highlight(dsh-nudge-answers){background:var(--dsh-nudge-answer-bg,#f7e6ff);color:var(--dsh-nudge-answer-fg,#2d2d35)}
 /* Same colours as the browser's own selection on Chromium/Windows, because
    focusing the note field collapses the real selection before it can be kept.
    --dsh-nudge-capture-bg / -fg stay overridable for other platforms/themes. */

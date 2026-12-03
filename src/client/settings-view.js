@@ -5,13 +5,13 @@
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
-import { FRAME_CHOICES } from './constants.js'
+import { ANSWER_COLORS, FRAME_CHOICES } from './constants.js'
 import { viewCss } from './css.js'
 import { React, h } from './react.js'
 import { StatsBoard, fill } from './stats-board.js'
 import { makePresetRow } from './settings-preset-row.js'
 import { makeTipRow } from './settings-tip-row.js'
-import { frameLabelKey } from './settings.js'
+import { answerColorLabelKey, frameLabelKey } from './settings.js'
 import { STAT_FIELDS, dayKey, recentDayKeys } from './stats.js'
 
     /**
@@ -186,7 +186,7 @@ import { STAT_FIELDS, dayKey, recentDayKeys } from './stats.js'
         return h(
           'div',
           { className: 'dsh-nudge-settings' },
-          h('style', { key: 'dsh-nudge-css' }, viewCss(state.quick)),
+          h('style', { key: 'dsh-nudge-css' }, viewCss(state.quick, state.answerColor)),
           statsSection,
           // The settings page follows the floating window: notes, quick input,
           // then appearance (border and status line). Both long editors start
@@ -423,6 +423,37 @@ import { STAT_FIELDS, dayKey, recentDayKeys } from './stats.js'
                       onClick: () => runtime.setFrame(width),
                     },
                     t(frameLabelKey(width)),
+                  ),
+                ),
+              ),
+            ),
+            h(
+              'div',
+              {
+                key: 'answerColor',
+                className: 'dsh-nudge-settings-group dsh-nudge-settings-inline',
+                title: t('answerColorDesc'),
+              },
+              h('span', { className: 'dsh-nudge-toggle-title' }, t('answerColorTitle')),
+              h(
+                'div',
+                { className: 'dsh-nudge-presets', role: 'group', 'aria-label': t('answerColorTitle') },
+                ...ANSWER_COLORS.map((color) =>
+                  h(
+                    'button',
+                    {
+                      key: `answerColor-${color.id}`,
+                      type: 'button',
+                      className: `dsh-nudge-chip${state.answerColor === color.id ? ' active' : ''}`,
+                      'aria-pressed': state.answerColor === color.id ? 'true' : 'false',
+                      onClick: () => runtime.setAnswerColor(color.id),
+                    },
+                    h('span', {
+                      className: 'dsh-nudge-swatch',
+                      'aria-hidden': true,
+                      style: { background: color.fill },
+                    }),
+                    t(answerColorLabelKey(color.id)),
                   ),
                 ),
               ),

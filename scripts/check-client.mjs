@@ -292,6 +292,19 @@ function expandTree(node) {
     (findAllByClass(frameRow, 'dsh-nudge-chip') ?? [])[0]?.children?.[0],
     '无',
   )
+  const colorRow = (findAllByClass(appearanceSection, 'dsh-nudge-settings-inline') ?? [])[1]
+  const colorChips = findAllByClass(colorRow, 'dsh-nudge-chip') ?? []
+  check('settings: the answer colour offers six choices', colorChips.length, 6)
+  check(
+    'settings: every colour chip is named',
+    colorChips.map((chip) => chip.children?.[1]).join('|'),
+    '玫|梅|靛|蓝|青|玉',
+  )
+  check(
+    'settings: every colour chip carries its swatch',
+    (findAllByClass(colorRow, 'dsh-nudge-swatch') ?? []).length,
+    6,
+  )
   const tipsFold = (findAllByClass(appearanceSection, 'dsh-nudge-settings-fold') ?? [])[0]
   check('settings: the status editor starts collapsed', tipsFold?.type, 'details')
   check(
@@ -425,6 +438,45 @@ function expandTree(node) {
   check('frame: the no-border chip sets it', booted.runtime.getSnapshot().frame, 0)
   chips[3].props.onClick()
   check('frame: a chip click sets it', booted.runtime.getSnapshot().frame, 3)
+}
+
+// --- the answer colour ---------------------------------------------------
+
+// One setting drives both surfaces: the highlight painted in the transcript
+// and the 记为答案 button that paints it. The pair travels as custom
+// properties on the root, because the highlighted text lives outside this
+// plugin's own tree.
+
+{
+  const booted = await boot({})
+  const overlay = booted.registrations.find((item) => item.entry.name === 'shell.overlay')
+  const css = () => String(findAllByTag(expandTree(overlay.Component()), 'style')?.[0]?.children?.[0] ?? '')
+  check('answer colour: plum by default', booted.runtime.getSnapshot().answerColor, 'plum')
+  check('answer colour: the default pair reaches the page', css().includes('--dsh-nudge-answer-bg:#f7e6ff'), true)
+  check(
+    'answer colour: the button reads the same pair',
+    css().includes('background:var(--dsh-nudge-answer-fill,#7e5690)'),
+    true,
+  )
+  check('answer colour: teal is accepted', booted.runtime.setAnswerColor('teal'), true)
+  check('answer colour: it lands in the state', booted.runtime.getSnapshot().answerColor, 'teal')
+  check('answer colour: it is persisted', booted.localStorage.getItem('dsh-nudge:answerColor'), 'teal')
+  check('answer colour: the page follows it', css().includes('--dsh-nudge-answer-fill:#047879'), true)
+  includes('answer colour: the switch says so in words', booted.runtime.getSnapshot().flash, '答案颜色：青')
+  check(
+    'answer colour: the default drops the key',
+    booted.runtime.setAnswerColor('plum') && booted.localStorage.getItem('dsh-nudge:answerColor'),
+    null,
+  )
+  check('answer colour: an unknown id is refused', booted.runtime.setAnswerColor('pink'), false)
+  check('answer colour: a refused id leaves the state alone', booted.runtime.getSnapshot().answerColor, 'plum')
+  const settings = booted.registrations.find((item) => item.entry.name === 'settings.section')
+  const groups = findAllByClass(expandTree(settings.Component()), 'dsh-nudge-settings-group') ?? []
+  const group = groups.find((node) => node.children?.[0]?.children?.[0] === '答案颜色')
+  const chips = findAllByClass(group, 'dsh-nudge-chip') ?? []
+  chips[2]?.props?.onClick?.()
+  check('answer colour: a chip click sets it', booted.runtime.getSnapshot().answerColor, 'indigo')
+  check('answer colour: the click is persisted', booted.localStorage.getItem('dsh-nudge:answerColor'), 'indigo')
 }
 
 // --- the official selection action yields while notes are on -------------
@@ -2349,18 +2401,16 @@ function countedFlowItem(key, text, counter) {
     answerButton?.props?.title,
     '记为答案：高亮整段，选中的文字作为批注',
   )
-  const noteButton = findByClass(popup, 'dsh-nudge-popup-note')
-  check('annotation: the commit action is named for what it does', labelOf(noteButton), '存为批注')
   check(
-    'annotation: the commit action keeps the Enter shortcut',
-    noteButton?.props?.title,
-    '存为批注 (Enter)',
+    'annotation: no separate commit button competes with the shortcut',
+    findByClass(popup, 'dsh-nudge-popup-note'),
+    null,
   )
-  check('annotation: the card carries five actions', (findAllByTag(popup, 'button') ?? []).length, 5)
+  check('annotation: the card carries four actions', (findAllByTag(popup, 'button') ?? []).length, 4)
   check(
     'annotation: actions follow the usage order',
     (findAllByTag(actions, 'button') ?? []).map(labelOf).join('|'),
-    '记为答案|同意|不同意|存为批注',
+    '记为答案|同意|不同意',
   )
   check(
     'annotation: copy reports its own result',
@@ -2378,6 +2428,34 @@ function countedFlowItem(key, text, counter) {
     'translateY(-100%)',
   )
   check('annotation: window keeps no compose box', findByClass(tree, 'dsh-nudge-annotation-compose'), null)
+
+  // Typed words turn the shortcut into a commit: the label says what the click
+  // will do, and the words are kept instead of being replaced by the quote.
+  booted.runtime.setAnnotationNote('这里为什么这么改？')
+  const typedPopup = findByClass(View(), 'dsh-nudge-popup')
+  const commitButton = findByClass(typedPopup, 'dsh-nudge-popup-answer')
+  check('annotation: a typed note renames the shortcut', labelOf(commitButton), '存为批注')
+  check(
+    'annotation: the renamed shortcut keeps the Enter hint',
+    commitButton?.props?.title,
+    '存为批注 (Enter)',
+  )
+  commitButton?.props?.onClick?.()
+  const committed = booted.runtime.getSnapshot().annotations.slice(-1)[0]
+  check('annotation: the click stores the typed words', committed?.note, '这里为什么这么改？')
+  check('annotation: the click paints no answer mark', committed?.answer, undefined)
+  check('annotation: the click keeps the selected quote', committed?.quote, '原文内容')
+
+  // Emptying the field hands the shortcut back to the answer mark.
+  booted.sandbox.getSelection = selectionStub('下一段原文', { nodeType: 1, closest: () => null })
+  booted.runtime.captureSelection()
+  booted.runtime.setAnnotationNote('   ')
+  const blankPopup = findByClass(View(), 'dsh-nudge-popup')
+  check(
+    'annotation: a blank note restores the answer shortcut',
+    labelOf(findByClass(blankPopup, 'dsh-nudge-popup-answer')),
+    '记为答案',
+  )
 }
 
 {
@@ -2385,7 +2463,8 @@ function countedFlowItem(key, text, counter) {
   // heading keeps the shortcut — the answer button sits under the release
   // point, one click away. A whole passage, a code block, a table cell, a
   // selection crossing several blocks and a double-clicked word are read,
-  // copied or quoted instead, so the card keeps off the pointer there.
+  // copied or quoted instead, so their card hugs the cursor, opening beside
+  // the hand rather than over the passage.
   const booted = await boot({})
   booted.runtime.setQuick(true)
   const whole = passageStub('P', '整段正文甲一二三四')
@@ -2438,20 +2517,21 @@ function countedFlowItem(key, text, counter) {
   }
   const shortcut = (result) =>
     Number.parseFloat(result.style?.left) + 44 === pointer.x && result.style?.top === '324px'
-  const overQuote = (result) =>
-    result.style?.left === '380px' && Number.parseFloat(result.style?.top) <= pointer.y
+  const hugs = (result) =>
+    result.style?.left === '530px' &&
+    result.style?.top === '290px' &&
+    result.style?.transform === 'translateY(-100%)'
 
-  // Every character selected: the card hangs over the quote box, above the
-  // pointer, instead of putting a button under it.
+  // Every character selected: never a phrase, so its card hugs the cursor
+  // instead of putting a button under it.
   const full = place(whole, 9)
   check('placement: a whole-passage selection is not a phrase', full.draft?.phrasePassage, false)
-  check('placement: it leaves the release point alone', full.style?.left, '380px')
-  check('placement: its card ends above the pointer', overQuote(full), true)
+  check('placement: it hugs the cursor', hugs(full), true)
 
   // One character short is still the paragraph to the eye: 9 of 10 counts.
   const edge = place(almost, 9)
   check('placement: 90% of the passage already counts as whole', edge.draft?.phrasePassage, false)
-  check('placement: the boundary case moves off the pointer too', edge.style?.left, '380px')
+  check('placement: the boundary case hugs the cursor too', hugs(edge), true)
 
   // A phrase inside the passage keeps the one-click shortcut.
   const part = place(phrase, 8)
@@ -2465,9 +2545,9 @@ function countedFlowItem(key, text, counter) {
   check('placement: a heading phrase keeps it too', shortcut(place(heading, 4)), true)
   check('placement: a list item phrase keeps it too', shortcut(place(item, 4)), true)
 
-  // Everything that is not a phrase of one paragraph stays off the pointer.
-  check('placement: a code block phrase keeps off', overQuote(place(code, 4)), true)
-  check('placement: a table cell phrase keeps off', overQuote(place(cell, 4)), true)
+  // Everything that is not a phrase of one paragraph hugs the cursor instead.
+  check('placement: a code block selection hugs the cursor', hugs(place(code, 4)), true)
+  check('placement: a table cell selection hugs the cursor', hugs(place(cell, 4)), true)
   const across = {
     commonAncestorContainer: flow,
     startContainer: phrase.textNode,
@@ -2481,8 +2561,8 @@ function countedFlowItem(key, text, counter) {
   }
   const multiText = `${phrase.textNode.data.slice(0, 4)}\n\n${heading.textNode.data.slice(0, 4)}`
   check(
-    'placement: a selection across two blocks keeps off',
-    overQuote(placeWith(across, multiText, '跨两段')),
+    'placement: a selection across two blocks hugs the cursor',
+    hugs(placeWith(across, multiText, '跨两段')),
     true,
   )
 
@@ -2490,7 +2570,7 @@ function countedFlowItem(key, text, counter) {
   booted.sandbox.getSelection = selectionStub('正文之外', { nodeType: 1, closest: () => null }, box)
   booted.runtime.captureSelection(pointer)
   const outside = findByClass(View(), 'dsh-nudge-popup')?.props?.style
-  check('placement: a selection outside the transcript keeps off', outside?.left, '380px')
+  check('placement: a selection outside the transcript hugs the cursor', outside?.left, '530px')
 }
 
 {
@@ -2534,7 +2614,7 @@ function countedFlowItem(key, text, counter) {
   const style = findByClass(View(), 'dsh-nudge-popup')?.props?.style
   check('placement: a double-clicked word is captured', draft?.quote, passage.textNode.data.slice(0, 4))
   check('placement: a double-clicked word is not a phrase', draft?.phrasePassage, false)
-  check('placement: a double-clicked word keeps off the pointer', style?.left, '380px')
+  check('placement: a double-clicked word hugs the cursor', style?.left, '530px')
 }
 
 {
@@ -2554,19 +2634,22 @@ function countedFlowItem(key, text, counter) {
   check('edit: the bubble opens over the passage', Boolean(popup), true)
   check('edit: the bubble carries no close button', findByClass(popup, 'dsh-nudge-popup-close'), null)
   check('edit: the window leaves its tray folded', findByClass(tree, 'dsh-nudge-annotation-tray'), null)
-  check('edit: the passage is quoted', findByClass(popup, 'dsh-nudge-edit-quote')?.children?.[0], '要改的那段原文')
+  check('edit: the passage is not repeated', findByClass(popup, 'dsh-nudge-edit-quote'), null)
   check('edit: the field holds the stored note', findByClass(popup, 'dsh-nudge-edit-input')?.props?.value, '原来的批注')
   check('edit: the field starts two lines tall', findByClass(popup, 'dsh-nudge-edit-input')?.props?.rows, 2)
   check('edit: it hangs above the passage', popup?.props?.style?.top, '290px')
   check('edit: it is centred on the passage', popup?.props?.style?.left, '100px')
   check('edit: it opens upwards', popup?.props?.style?.transform, 'translateY(-100%)')
-  check(
-    'edit: the field explains its own keys',
-    findByClass(popup, 'dsh-nudge-popup-hint')?.children?.[0]?.children?.[0],
-    'Enter 保存 · Shift+Enter 换行 · Esc 取消',
-  )
-  check('edit: it offers removal', findByClass(popup, 'dsh-nudge-edit-delete')?.children?.[0], '取消高亮')
+  check('edit: card drops the key-legend line', findByClass(popup, 'dsh-nudge-popup-hint'), null)
   check('edit: it offers saving', findByClass(popup, 'dsh-nudge-popup-save')?.children?.[0], '保存')
+  check('edit: it offers removal', findByClass(popup, 'dsh-nudge-edit-delete')?.children?.[0], '取消高亮')
+  check(
+    'edit: one commit first, removal last',
+    (findAllByTag(findByClass(popup, 'dsh-nudge-popup-row'), 'button') ?? [])
+      .map((button) => button?.children?.[0])
+      .join('|'),
+    '保存|取消高亮',
+  )
 
   // Clicking the same mark again only moves the bubble: a half-typed note stays
   // in the field.
@@ -2682,7 +2765,7 @@ function countedFlowItem(key, text, counter) {
 
   const writes = []
   booted.runtime.attachComposer({ readDraft: () => '已有内容', setDraft: (value) => writes.push(value) })
-  chips[0]?.props?.onClick?.()
+  findAllByClass(bar, 'dsh-nudge-bar-insert')[0]?.props?.onClick?.()
   check('input bar: one click appends on a new line', writes[0], '已有内容\n' + first.text)
 
   check('input bar: the window place does not gate the bar', booted.runtime.setPresetEnabled(first.id, false), true)
@@ -2728,8 +2811,8 @@ function countedFlowItem(key, text, counter) {
 
 
 {
-  // One press appends; the second press of a double click sends the composed
-  // draft and clears it. The pair counts as one send, not an insert plus one.
+  // The pill is one control with two halves: the left appends, the right
+  // appends and sends. They are separate actions — one insert and one send.
   const booted = await boot({})
   booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
   await tick()
@@ -2743,12 +2826,21 @@ function countedFlowItem(key, text, counter) {
     },
   })
   const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
-  const chip = findAllByClass(entry.Component(), 'dsh-nudge-bar-chip')[0]
-  chip?.props?.onClick?.({ detail: 1 })
-  check('bar: one press appends', draft, '已有内容\n' + preset.text)
-  chip?.props?.onClick?.({ detail: 2 })
+  const tree = entry.Component()
+  const chip = findAllByClass(tree, 'dsh-nudge-bar-insert')[0]
+  const send = findAllByClass(tree, 'dsh-nudge-bar-send')[0]
+  chip?.props?.onClick?.()
+  check('bar: a pill carries two halves', (findAllByClass(tree, 'dsh-nudge-bar-side') ?? []).length, 2)
+  check('bar: each half carries an icon', (findAllByClass(tree, 'dsh-nudge-bar-ico') ?? []).length, 2)
   check(
-    'bar: two presses send the whole draft',
+    'bar: the halves announce their action',
+    (findAllByClass(tree, 'dsh-nudge-bar-side') ?? []).map((item) => item.props?.['aria-label']).join('/'),
+    `写入输入框：${preset.label}/发送：${preset.label}`,
+  )
+  check('bar: the left half appends', draft, '已有内容\n' + preset.text)
+  send?.props?.onClick?.()
+  check(
+    'bar: the arrow sends the draft with the prompt',
     booted.calls.prompt[0]?.request?.content?.[0]?.text,
     '已有内容\n' + preset.text,
   )
@@ -2756,8 +2848,8 @@ function countedFlowItem(key, text, counter) {
   await sleep(320)
   const stats = JSON.parse(booted.localStorage.getItem('dsh-nudge:stats') ?? '{}')
   const today = Object.keys(stats.days ?? {}).sort().at(-1)
-  check('bar: the pair counts one send', stats.days?.[today]?.send, 1)
-  check('bar: the pair counts no insert', stats.days?.[today]?.insert, undefined)
+  check('bar: the label counts one insert', stats.days?.[today]?.insert, 1)
+  check('bar: the arrow counts one send', stats.days?.[today]?.send, 1)
 }
 
 {
@@ -2772,7 +2864,11 @@ function countedFlowItem(key, text, counter) {
   const tree = View()
   check('turbo hides the primary button', findByClass(tree, 'dsh-nudge-ask'), null)
   check('turbo shows no double-click hint line', findByClass(tree, 'dsh-nudge-turbo-hint'), null)
-  check('turbo prompt exposes double-click', typeof findByClass(tree, 'dsh-nudge-chip')?.props?.onDoubleClick, 'function')
+  check(
+    'turbo leaves the chip halves alone',
+    (findAllByClass(tree, 'dsh-nudge-chip-side') ?? []).length,
+    (findAllByClass(tree, 'dsh-nudge-chip-pill') ?? []).length * 2,
+  )
 
   const settings = booted.registrations.find((item) => item.entry.name === 'settings.section')
   const turboRow = findByProp(settings.Component(), 'data-setting', 'turbo')
@@ -2785,56 +2881,39 @@ function countedFlowItem(key, text, counter) {
 }
 
 {
-  // Double-click sends when the caret is not in the composer.
+  // A window chip is one pill with two halves at rest: the left writes the
+  // prompt into the draft, the right appends it and sends. Both make the
+  // preset current, and neither depends on turbo.
   const booted = await boot({})
   booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
   await tick()
-  booted.runtime.setTurbo(true)
-  booted.runtime.setPreset('fast')
+  const preset = booted.runtime.getSnapshot().presets.find((item) => item.id === 'fast')
+  let draft = ''
+  booted.runtime.attachComposer({
+    readDraft: () => draft,
+    setDraft: (value) => {
+      draft = value
+    },
+  })
   const View = booted.registrations.find((item) => item.entry.name === 'shell.overlay').Component
-  const fastChip = findAllByClass(View(), 'dsh-nudge-chip').find((chip) => chip.children?.[0] === '快一点')
-  fastChip.props.onDoubleClick()
+  const pill = findAllByClass(View(), 'dsh-nudge-chip-pill').find((item) => item.props['data-preset-id'] === 'fast')
+  check('window: a resting chip is one pill', Boolean(pill), true)
+  const halves = findAllByClass(pill, 'dsh-nudge-chip-side') ?? []
+  check('window: the pill carries two halves', halves.length, 2)
+  check('window: each half hides its glyph until hover', (findAllByClass(pill, 'dsh-nudge-chip-ico') ?? []).length, 2)
+  const left = halves.find((item) => item.props.className.includes(' l'))
+  const right = halves.find((item) => item.props.className.includes(' r'))
+  left?.props?.onClick?.()
+  check('window: the left half writes', draft, preset.text)
+  check('window: writing makes the preset current', booted.runtime.getSnapshot().presetId, 'fast')
+  right?.props?.onClick?.()
   await tick()
-  check('turbo double-click sends once', booted.calls.prompt.length, 1)
-  includes('turbo double-click sends the chosen prompt', booted.calls.prompt[0]?.request?.content?.[0]?.text, '快一点')
-}
-
-{
-  // Double-click writes into the draft while the composer has the caret.
-  const booted = await boot({})
-  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
-  await tick()
-  const writes = []
-  booted.runtime.setTurbo(true)
-  booted.sandbox.document = composerFocus()
-  booted.runtime.attachComposer({ readDraft: () => '', setDraft: (value) => writes.push(value) })
-  const View = booted.registrations.find((item) => item.entry.name === 'shell.overlay').Component
-  check('turbo keeps no hint line in write mode either', findByClass(View(), 'dsh-nudge-turbo-hint'), null)
-  findByClass(View(), 'dsh-nudge-chip').props.onDoubleClick()
-  check('turbo double-click writes instead of sending', writes.length, 1)
-  check('turbo double-click delivers nothing', booted.calls.prompt.length, 0)
-}
-
-{
-  // A draft that already has text wins even when the composer is not focused:
-  // the double-click appends instead of throwing the draft away by sending.
-  const booted = await boot({})
-  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
-  await tick()
-  const writes = []
-  booted.runtime.setTurbo(true)
-  booted.runtime.attachComposer({ readDraft: () => '已经写了一半', setDraft: (value) => writes.push(value) })
-  check('turbo: the draft composer is not focused', booted.runtime.getSnapshot().composerFocused, false)
-  const View = booted.registrations.find((item) => item.entry.name === 'shell.overlay').Component
-  const fastChip = findAllByClass(View(), 'dsh-nudge-chip').find((chip) => chip.children?.[0] === '快一点')
-  fastChip.props.onDoubleClick()
   check(
-    'turbo double-click appends to a non-empty draft',
-    writes[0],
-    '已经写了一半\n快一点，别先急着测试，先开发完。',
+    'window: the right half sends with the prompt',
+    booted.calls.prompt[0]?.request?.content?.[0]?.text,
+    preset.text,
   )
-  check('turbo double-click does not send with a draft', booted.calls.prompt.length, 0)
-  check('turbo double-click still switches the preset', booted.runtime.getSnapshot().presetId, 'fast')
+  check('window: sending clears the draft', draft, '')
 }
 
 // --- every launch paints the pill, pinned to one side -------------------
@@ -3487,8 +3566,12 @@ const durable = (type, seq, data) => ({ type: 'event', event: { type, seq, time:
   )
   const toolbar = findAllByClass(tree, 'dsh-nudge-preset-toolbar')[0]
   check('settings: the toolbar carries expand, collapse, import and export', (findAllByClass(toolbar, 'dsh-nudge-btn') ?? []).length, 4)
-  check('settings: delivery group rendered', (findAllByClass(tree, 'dsh-nudge-settings-group') ?? []).length, 2)
-  check('settings: delivery offers both modes, the border four widths', (findAllByClass(tree, 'dsh-nudge-chip') ?? []).length, 6)
+  check('settings: delivery group rendered', (findAllByClass(tree, 'dsh-nudge-settings-group') ?? []).length, 3)
+  check(
+    'settings: delivery offers both modes, four borders and six colours',
+    (findAllByClass(tree, 'dsh-nudge-chip') ?? []).length,
+    12,
+  )
 
   // Opening a row paints its read-only body; editing swaps in two fields.
   const openedId = booted.runtime.getSnapshot().presets[0].id

@@ -30,6 +30,24 @@
     /** The border widths the settings offer for the floating window, in px. */
     const FRAME_CHOICES = [0, 1, 2, 3]
     const DEFAULT_FRAME = 2
+    const ANSWER_COLOR_KEY = 'dsh-nudge:answerColor'
+    /**
+     * The answer colours on offer, as one family rather than six unrelated
+     * samples: every hue shares the same perceived lightness and chroma, so the
+     * set reads as a scale. Values were laid out in OKLCH — backgrounds at
+     * L 0.945 / C 0.042, button fills at L 0.52 / C 0.10 — and then converted
+     * to sRGB. Text on every background is the same cool near-black, and white
+     * sits on every fill; the weakest of the twelve pairs still clears 5:1.
+     */
+    const ANSWER_COLORS = [
+      { id: 'rose', bg: '#ffe5f0', fg: '#2d2d35', fill: '#934f71' },
+      { id: 'plum', bg: '#f7e6ff', fg: '#2d2d35', fill: '#7e5690' },
+      { id: 'indigo', bg: '#e7ecff', fg: '#2d2d35', fill: '#5863a2' },
+      { id: 'azure', bg: '#daf1fe', fg: '#2d2d35', fill: '#1c719a' },
+      { id: 'teal', bg: '#cdf6f5', fg: '#2d2d35', fill: '#047879' },
+      { id: 'jade', bg: '#d6f6e3', fg: '#2d2d35', fill: '#277a55' },
+    ]
+    const DEFAULT_ANSWER_COLOR = 'plum'
     /** Pointer travel before a press on a window chip becomes a drag, in px. */
     const CHIP_DRAG_SLOP = 4
     /** How long a displaced window chip takes to reach its new slot, in ms. */
@@ -210,4 +228,4 @@
     /** Wait this long for the probe to appear in the durable log before calling it unadmitted. */
     const EVENT_RECEIPT_MS = 15000
 
-export { EDITABLE_SELECTOR, MODAL_SELECTOR, IDLE_ANNOTATION, SLOT, SETTINGS_SLOT, COMPOSER_SLOT, INPUT_BAR_SLOT, ENTRY, UI_KEY, DELIVERY_KEY, TURBO_KEY, QUICK_KEY, AUTOPASTE_KEY, FRAME_KEY, FRAME_CHOICES, DEFAULT_FRAME, CHIP_DRAG_SLOP, CHIP_SHIFT_MS, CHIP_SETTLE_MS, NOTES_KEY, ANCHOR_SELECTOR, SELF_SELECTOR, DRAG_ROOT_SELECTOR, HIGHLIGHT_NAME, ANSWER_HIGHLIGHT, CAPTURE_HIGHLIGHT, CONTEXT_CHARS, MAX_NOTES, MAX_NOTE_SESSIONS, MAX_OCCURRENCES, MISS_RESCAN_MS, DIAG_SAMPLES, PRESET_KEY, PRESETS_KEY, STORE_ROUTE, STORE_VERSION, STORE_SYNC_MS, DEFAULT_DELIVERY, BUILTIN_PRESETS, IDLE_NUDGE_EDIT, DEFAULT_PRESET, TIPS_KEY, STATS_KEY, STATS_DAYS, MAX_STAT_PRESETS, MAX_STAT_PRESET_ID, MAX_TIPS, BUILTIN_TIPS, FLASH_HOLD_MS, TIP_ROTATE_MS, MAX_TIP_LENGTH, WHOLE_PASSAGE_RATIO, CARD_WIDTH, PILL_SIZE, EDGE, DOCK_TOP, COMPOSER_RESERVE, Z_INDEX, WAIT_TIMEOUT_MS, SETTLE_MS, IDLE_CONFIRM_MS, EVENT_RECEIPT_MS }
+export { EDITABLE_SELECTOR, MODAL_SELECTOR, IDLE_ANNOTATION, SLOT, SETTINGS_SLOT, COMPOSER_SLOT, INPUT_BAR_SLOT, ENTRY, UI_KEY, DELIVERY_KEY, TURBO_KEY, QUICK_KEY, AUTOPASTE_KEY, FRAME_KEY, FRAME_CHOICES, DEFAULT_FRAME, ANSWER_COLOR_KEY, ANSWER_COLORS, DEFAULT_ANSWER_COLOR, CHIP_DRAG_SLOP, CHIP_SHIFT_MS, CHIP_SETTLE_MS, NOTES_KEY, ANCHOR_SELECTOR, SELF_SELECTOR, DRAG_ROOT_SELECTOR, HIGHLIGHT_NAME, ANSWER_HIGHLIGHT, CAPTURE_HIGHLIGHT, CONTEXT_CHARS, MAX_NOTES, MAX_NOTE_SESSIONS, MAX_OCCURRENCES, MISS_RESCAN_MS, DIAG_SAMPLES, PRESET_KEY, PRESETS_KEY, STORE_ROUTE, STORE_VERSION, STORE_SYNC_MS, DEFAULT_DELIVERY, BUILTIN_PRESETS, IDLE_NUDGE_EDIT, DEFAULT_PRESET, TIPS_KEY, STATS_KEY, STATS_DAYS, MAX_STAT_PRESETS, MAX_STAT_PRESET_ID, MAX_TIPS, BUILTIN_TIPS, FLASH_HOLD_MS, TIP_ROTATE_MS, MAX_TIP_LENGTH, WHOLE_PASSAGE_RATIO, CARD_WIDTH, PILL_SIZE, EDGE, DOCK_TOP, COMPOSER_RESERVE, Z_INDEX, WAIT_TIMEOUT_MS, SETTLE_MS, IDLE_CONFIRM_MS, EVENT_RECEIPT_MS }

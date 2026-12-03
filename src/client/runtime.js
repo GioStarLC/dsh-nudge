@@ -203,7 +203,6 @@ import { readJson } from './storage.js'
         composerHasText,
         composerHandle,
         insertPreset,
-        appendPrompt,
         sendDraft,
       } = insertion
 
@@ -253,6 +252,7 @@ import { readJson } from './storage.js'
         showTip,
         hideTip,
         setFrame,
+        setAnswerColor,
         setAnnotationExpanded,
         setNudgeExpanded,
         setAnnotationNote,
@@ -381,15 +381,22 @@ import { readJson } from './storage.js'
       }
 
       /**
-       * Turbo double-click on a preset: switch to it and use it. A composer
-       * that already holds text wins over sending — the prompt is appended,
-       * even when the caret is elsewhere, so a half-written message is never
-       * dropped just because the double-click did not land in the field.
+       * A quick chip's left half: make this preset current, then write it into
+       * the draft. The press names the preset first, so the primary button and
+       * the row agree on what "current" means afterwards.
        */
-      function runPreset(id) {
+      function chipInsert(id) {
         if (setPreset(id) !== true) return false
-        if (composerHasText()) return insertPreset()
-        return ask()
+        return insertPreset(id)
+      }
+
+      /**
+       * A quick chip's right half: make this preset current, then send the
+       * draft as it stands (the prompt is appended when it is missing).
+       */
+      function chipSend(id) {
+        if (setPreset(id) !== true) return false
+        return sendDraft(id)
       }
 
       /** Switch the delivery mode for this browser and remember it. */
@@ -617,7 +624,6 @@ import { readJson } from './storage.js'
         disposeAnnotations()
         endWaiting()
         world.dispose()
-        insertion.dispose()
         highlights.dispose()
         try {
           window.CSS?.highlights?.delete(HIGHLIGHT_NAME)
@@ -636,12 +642,11 @@ import { readJson } from './storage.js'
         text,
         ask,
         /** Turbo double-click: append when a draft exists, else send. */
-        runPreset,
+        chipInsert,
+        chipSend,
         /** Append one prompt to the composer draft, on its own line. */
         insertPreset,
-        /** One press on a bar chip: append, counting the insert unless a second press follows. */
-        appendPrompt,
-        /** Two presses on a bar chip: send the composed draft, clear it on success. */
+        /** The bar's arrow: send the draft now, appending the prompt when missing. */
         sendDraft,
         setDelivery,
         effectiveDelivery,
@@ -700,6 +705,7 @@ import { readJson } from './storage.js'
         setQuick,
         setAutoPaste,
         setFrame,
+        setAnswerColor,
         addTip,
         addTips,
         updateTip,

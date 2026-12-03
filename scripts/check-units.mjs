@@ -9,10 +9,11 @@
  *
  * Run: node scripts/check-units.mjs
  */
-import { MAX_TIP_LENGTH, MAX_TIPS, STATS_DAYS } from '../src/client/constants.js'
+import { ANSWER_COLORS, MAX_TIP_LENGTH, MAX_TIPS, STATS_DAYS } from '../src/client/constants.js'
 import { annotationBlock, blockBreak, quoteMarkdown, tidyQuote } from '../src/client/annotation-text.js'
 import { createAnnotations } from '../src/client/annotations.js'
 import { createCardPlacement } from '../src/client/card-placement.js'
+import { viewCss } from '../src/client/css.js'
 import { createComposerInsertion } from '../src/client/composer-insert.js'
 import { createHighlights } from '../src/client/highlights.js'
 import { createHostSync } from '../src/client/host-sync.js'
@@ -273,14 +274,14 @@ check(
   draft = ''
   check('composer: an unknown id is refused', insertion.insertPreset('nope'), false)
 
-  // A double press: the reader has not caught up with the first press yet, so
-  // the send has to compose the body itself and still send one whole message.
+  // The bar's arrow: the reader may not have caught up with the label's write,
+  // so the send composes the body itself and still sends one whole message.
   draft = '第一条'
   stats.length = 0
-  check('composer: the second press sends', insertion.sendDraft('p1'), true)
+  check('composer: the arrow sends the draft', insertion.sendDraft('p1'), true)
   same('composer: the sent draft is whole', sent, ['第一条'])
   check('composer: a send clears the draft', draft, '')
-  same('composer: the pair counts as one send', stats, [['send', 'p1']])
+  same('composer: the send is counted once', stats, [['send', 'p1']])
 
   check('composer: a draft reader that lags still sends the body', (() => {
     draft = ''
@@ -292,7 +293,6 @@ check(
     return insertion.composerHasText()
   })(), false)
   insertion.detachComposer(undefined)
-  insertion.dispose()
 }
 
 
@@ -414,6 +414,52 @@ check(
 }
 
 
+// --- answer colour: one pair for the highlight and the button ------------
+
+{
+  check(
+    'answer colour: the default pair reaches the page',
+    viewCss(false, 'plum').includes('--dsh-nudge-answer-bg:#f7e6ff'),
+    true,
+  )
+  check(
+    'answer colour: a chosen colour replaces the pair',
+    viewCss(false, 'teal').includes('--dsh-nudge-answer-fill:#047879'),
+    true,
+  )
+  check(
+    'answer colour: an unknown id falls back to the default',
+    viewCss(false, 'pink').includes('--dsh-nudge-answer-bg:#f7e6ff'),
+    true,
+  )
+  check(
+    'answer colour: the hide rule still appends while notes are on',
+    viewCss(true, 'purple').includes('[data-text-interaction-surface]{display:none'),
+    true,
+  )
+  const channel = (value) => {
+    const unit = value / 255
+    return unit <= 0.03928 ? unit / 12.92 : Math.pow((unit + 0.055) / 1.055, 2.4)
+  }
+  const luminance = (hex) => {
+    const value = Number.parseInt(hex.slice(1), 16)
+    return (
+      0.2126 * channel((value >> 16) & 255) +
+      0.7152 * channel((value >> 8) & 255) +
+      0.0722 * channel(value & 255)
+    )
+  }
+  const contrast = (left, right) => {
+    const [light, dark] = [luminance(left), luminance(right)].sort((a, b) => b - a)
+    return (light + 0.05) / (dark + 0.05)
+  }
+  const weak = ANSWER_COLORS.filter(
+    (color) => contrast(color.bg, color.fg) < 4.5 || contrast(color.fill, '#ffffff') < 4.5,
+  ).map((color) => color.id)
+  check('answer colours: the palette offers six', ANSWER_COLORS.length, 6)
+  check('answer colours: every pair keeps its text readable', weak.join(','), '')
+}
+
 // --- popup placement: the pointer, the box and the edge ------------------
 
 {
@@ -455,8 +501,19 @@ check(
       rect: { left: 380, top: 290, right: 420, bottom: 310, width: 40, height: 20 },
       phrasePassage: false,
     }
-    const overBox = api.popupPosition()
-    check('popup: a non-phrase selection hangs the card over the box', overBox.left, '230px')
+    const hugged = api.popupPosition()
+    check('popup: a non-phrase selection hugs the cursor', hugged.left, '410px')
+    check('popup: its bottom clears the cursor by a gap', hugged.top, '290px')
+    check('popup: it opens upward from the cursor', hugged.transform, 'translateY(-100%)')
+    check('popup: it grows from its bottom-left corner', hugged.transformOrigin, '0px 100%')
+
+    state.annotationDraft = {
+      pointer: { x: 700, y: 300 },
+      rect: { left: 380, top: 290, right: 420, bottom: 310, width: 40, height: 20 },
+      phrasePassage: false,
+    }
+    const away = api.popupPosition()
+    check('popup: a pointer away from the box still falls back to the box', away.left, '230px')
 
     state.annotationDraft = { pointer: { x: 400, y: 60 }, rect: null, phrasePassage: true }
     const fallback = api.popupPosition()

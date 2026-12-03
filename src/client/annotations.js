@@ -20,7 +20,7 @@ import { anchorFromQuote, anchorFromRange, packedText, passagesOfRange, phraseOf
 import { rectValue, viewport } from './geometry.js'
 import { annotationBlock, annotationNoteLine, blockBreak, quoteMarkdown, tidyQuote } from './annotation-text.js'
 import { saveNotesOfSession } from './notes.js'
-import { frameLabelKey, isFrameWidth } from './settings.js'
+import { answerColorLabelKey, frameLabelKey, isAnswerColor, isFrameWidth } from './settings.js'
 
     /**
      * Build the annotation surfaces over one runtime.
@@ -392,6 +392,15 @@ import { frameLabelKey, isFrameWidth } from './settings.js'
         return true
       }
 
+      /** Colour shared by the answer highlight and its button. */
+      function setAnswerColor(value) {
+        if (!isAnswerColor(value)) return false
+        persistSetting('answerColor', value)
+        setState({ answerColor: value })
+        notify(`${text('answerColorTitle')}：${text(answerColorLabelKey(value))}`)
+        return true
+      }
+
       /** Whether the annotation module shows its body. */
       function setAnnotationExpanded(value) {
         setState({ annotationExpanded: value === true })
@@ -462,8 +471,14 @@ import { frameLabelKey, isFrameWidth } from './settings.js'
        * The highlight covers the whole paragraph(s) the selection sits in, and
        * the selected words become the note itself — the note says "this is the
        * answer" without the user retyping it.
+       *
+       * Words typed into the card change the meaning: the user is asking about
+       * the passage, not asserting it is the answer. Those words are kept and
+       * committed as an ordinary note, and no answer mark is painted.
        */
       function markAsAnswer() {
+        const typed = typeof getState().annotationNote === 'string' ? getState().annotationNote.trim() : ''
+        if (typed !== '') return addAnnotation()
         const draft = getState().annotationDraft
         if (!draft || typeof draft.quote !== 'string' || draft.quote.trim() === '') return false
         let quote = draft.quote
@@ -640,6 +655,7 @@ import { frameLabelKey, isFrameWidth } from './settings.js'
         showTip,
         hideTip,
         setFrame,
+        setAnswerColor,
         setAnnotationExpanded,
         setNudgeExpanded,
         setAnnotationNote,

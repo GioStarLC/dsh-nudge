@@ -3,8 +3,8 @@
  * pinned-prompt presses.
  *
  * The window never touches the editor DOM. It holds the handle the input
- * bridge hands over (`setDraft`/`readDraft`), appends a prompt on its own line
- * and — on a double press — sends the draft the first press composed.
+ * bridge hands over (`setDraft`/`readDraft`), appends a prompt on its own line,
+ * and sends the draft the bar's arrow asks for.
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
@@ -26,12 +26,6 @@ import { presetOf } from './presets.js'
 
       /** The mounted composer bridge, when a conversation input is on screen. */
       let composer
-      /**
-       * A bar press counts its insert only when no second press follows: the
-       * pair is one send, not an insert plus a send.
-       */
-      let barInsertTimer
-      let barInsertId = ''
 
       /** The focused composer editor element, when the caret is inside it. */
       function composerNode() {
@@ -133,42 +127,15 @@ import { presetOf } from './presets.js'
       }
 
       /**
-       * A single press on a pinned prompt: append it now, and count the insert
-       * only if the press is not followed by the second half of a double click.
-       */
-      function appendPrompt(id) {
-        if (barInsertTimer !== undefined) {
-          clearTimeout(barInsertTimer)
-          barInsertTimer = undefined
-          if (barInsertId !== '') countStat('insert', barInsertId)
-          barInsertId = ''
-        }
-        if (!insertPreset(id, false)) return false
-        barInsertId = id
-        barInsertTimer = setTimeout(() => {
-          barInsertTimer = undefined
-          const pending = barInsertId
-          barInsertId = ''
-          if (pending !== '') countStat('insert', pending)
-        }, 260)
-        return true
-      }
-
-      /**
-       * A double press on a pinned prompt: send the draft the first press
-       * composed. That press's insert count is dropped, so the pair counts as
-       * one send; a failed send keeps the draft as it was.
+       * The bar's arrow: send the draft as it stands, composing the preset in
+       * when the label's write has not reached the reader yet. A failed send
+       * keeps the draft as it was.
        */
       function sendDraft(id) {
         const handle = composer
         if (handle === undefined || typeof handle.setDraft !== 'function') {
           setState({ note: text('insertUnavailable'), error: '' })
           return false
-        }
-        if (barInsertTimer !== undefined) {
-          clearTimeout(barInsertTimer)
-          barInsertTimer = undefined
-          barInsertId = ''
         }
         const preset = presetOf(getState().presets, id)
         let draft = ''
@@ -179,8 +146,8 @@ import { presetOf } from './presets.js'
         }
         if (typeof draft !== 'string') draft = ''
         const body = preset?.text ?? ''
-        // The first press writes through the shell's input store; if that write
-        // has not reached the reader yet, compose it here so the send is whole.
+        // The label writes through the shell's input store; if that write has
+        // not reached the reader yet, compose it here so the send is whole.
         if (body !== '' && !draft.replace(/\s+$/, '').endsWith(body.trim())) {
           draft = draft.trim() === '' ? body : `${draft}${draft.endsWith('\n') ? '' : '\n'}${body}`
         }
@@ -200,14 +167,6 @@ import { presetOf } from './presets.js'
         return composer
       }
 
-      /** Drop the pending double-press timer when the runtime goes away. */
-      function dispose() {
-        if (barInsertTimer === undefined) return
-        clearTimeout(barInsertTimer)
-        barInsertTimer = undefined
-        barInsertId = ''
-      }
-
       return {
         composerNode,
         canInsert,
@@ -217,9 +176,7 @@ import { presetOf } from './presets.js'
         composerHasText,
         composerHandle,
         insertPreset,
-        appendPrompt,
         sendDraft,
-        dispose,
       }
     }
 

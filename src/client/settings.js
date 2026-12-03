@@ -5,7 +5,7 @@
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
-import { AUTOPASTE_KEY, DEFAULT_FRAME, DELIVERY_KEY, FRAME_CHOICES, FRAME_KEY, NOTES_KEY, PRESETS_KEY, PRESET_KEY, QUICK_KEY, STATS_KEY, STORE_ROUTE, STORE_SYNC_MS, STORE_VERSION, TIPS_KEY, TURBO_KEY, UI_KEY } from './constants.js'
+import { ANSWER_COLOR_KEY, ANSWER_COLORS, AUTOPASTE_KEY, DEFAULT_ANSWER_COLOR, DEFAULT_FRAME, DELIVERY_KEY, FRAME_CHOICES, FRAME_KEY, NOTES_KEY, PRESETS_KEY, PRESET_KEY, QUICK_KEY, STATS_KEY, STORE_ROUTE, STORE_SYNC_MS, STORE_VERSION, TIPS_KEY, TURBO_KEY, UI_KEY } from './constants.js'
 import { notesOfSession, saveNotesOfSession } from './notes.js'
 import { builtinPresets, normalizePresetList, presetListOf, readPresetId } from './presets.js'
 import { readStats } from './stats.js'
@@ -89,6 +89,21 @@ import { readTips } from './tips.js'
           return isFrameWidth(width) ? width : undefined
         },
         fromWire: (value) => isFrameWidth(value) && writeRaw(FRAME_KEY, String(value)),
+      },
+      {
+        name: 'answerColor',
+        field: 'answerColor',
+        key: ANSWER_COLOR_KEY,
+        // Same rule as the border: the default is not stored, so a page that
+        // never touched the colour does not look configured.
+        decode: () => readAnswerColor(),
+        encode: (color) =>
+          typeof color === 'string' && isAnswerColor(color) && color !== DEFAULT_ANSWER_COLOR ? color : undefined,
+        toWire: () => {
+          const raw = readRaw(ANSWER_COLOR_KEY)
+          return typeof raw === 'string' && isAnswerColor(raw) ? raw : undefined
+        },
+        fromWire: (value) => typeof value === 'string' && isAnswerColor(value) && writeRaw(ANSWER_COLOR_KEY, value),
       },
       {
         name: 'preset',
@@ -461,6 +476,31 @@ import { readTips } from './tips.js'
       }
     }
 
+    /** Whether a value names one of the answer colours on offer. */
+    function isAnswerColor(value) {
+      return ANSWER_COLORS.some((color) => color.id === value)
+    }
+
+    /** Read the answer colour; anything unrecognised falls back to the default. */
+    function readAnswerColor() {
+      try {
+        const raw = storage()?.getItem(ANSWER_COLOR_KEY)
+        return isAnswerColor(raw) ? raw : DEFAULT_ANSWER_COLOR
+      } catch {
+        return DEFAULT_ANSWER_COLOR
+      }
+    }
+
+    /** The label key for one answer colour, shared by the chips and the notice. */
+    function answerColorLabelKey(id) {
+      if (id === 'plum') return 'answerColorPlum'
+      if (id === 'indigo') return 'answerColorIndigo'
+      if (id === 'azure') return 'answerColorAzure'
+      if (id === 'teal') return 'answerColorTeal'
+      if (id === 'jade') return 'answerColorJade'
+      return 'answerColorRose'
+    }
+
     /** The label key for one frame width, shared by the chips and the notice. */
     function frameLabelKey(width) {
       if (width === 0) return 'frameNone'
@@ -468,4 +508,4 @@ import { readTips } from './tips.js'
       return width === 3 ? 'frameThick' : 'frameNormal'
     }
 
-export { deliveryModeOf, switchSetting, SETTINGS, settingRow, readSettings, persistSetting, clearSetting, settingsSnapshot, hasStoredSettings, applySettingsStore, mirrorReady, mirrorDirty, mirrorAdopting, mirrorTimer, noteSettingsWrite, armSettingsMirror, markSettingsRead, adoptFromHost, markSettingsDirty, markSettingsSynced, cancelSettingsMirror, commitSettingsToHost, flushSettingsMirror, loadStoreFromHost, isDelivery, readDeliveryOverride, readTurbo, readQuick, readAutoPaste, isFrameWidth, readFrame, frameLabelKey, readPresets }
+export { deliveryModeOf, switchSetting, SETTINGS, settingRow, readSettings, persistSetting, clearSetting, settingsSnapshot, hasStoredSettings, applySettingsStore, mirrorReady, mirrorDirty, mirrorAdopting, mirrorTimer, noteSettingsWrite, armSettingsMirror, markSettingsRead, adoptFromHost, markSettingsDirty, markSettingsSynced, cancelSettingsMirror, commitSettingsToHost, flushSettingsMirror, loadStoreFromHost, isDelivery, readDeliveryOverride, readTurbo, readQuick, readAutoPaste, isFrameWidth, readFrame, frameLabelKey, isAnswerColor, readAnswerColor, answerColorLabelKey, readPresets }

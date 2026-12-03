@@ -240,6 +240,7 @@ const declared = {
   quick: true,
   autoPaste: true,
   frame: 1,
+  answerColor: 'teal',
   preset: 'custom-2',
   presets: [{ id: 'custom-2', label: '口径', text: '正文' }],
   tips: ['一句'],
@@ -258,6 +259,14 @@ check(
   keptKeys.filter((key) => key !== 'version' && key !== 'savedAt' && STORE_KEYS.includes(key) === false).join(','),
   '',
 )
+
+// A colour id the client no longer offers is dropped rather than written through.
+const badColor = await call(
+  makeReq({ method: 'POST', body: { store: { answerColor: 'chartreuse' } } }),
+)
+check('write: an unknown answer colour is dropped', badColor.json?.store?.answerColor, undefined)
+const goodColor = await call(makeReq({ method: 'POST', body: { store: { answerColor: 'jade' } } }))
+check('write: a known answer colour is kept', goodColor.json?.store?.answerColor, 'jade')
 
 // ── safety rules ─────────────────────────────────────────────────────────────
 

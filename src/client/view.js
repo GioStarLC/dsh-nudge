@@ -277,7 +277,6 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
                 key: 'edit-popup',
                 t,
                 style: runtime.editPopupPosition(),
-                quote: editingItem.quote,
                 note: state.annotationNote,
                 inputRef: editInputRef,
                 onNote: (value) => runtime.setAnnotationNote(value),
@@ -601,7 +600,7 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
           return h(
             React.Fragment,
             null,
-            h('style', { key: 'dsh-nudge-css' }, viewCss(state.quick)),
+            h('style', { key: 'dsh-nudge-css' }, viewCss(state.quick, state.answerColor)),
             h(
               'button',
               {
@@ -802,7 +801,7 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
             'aria-label': t('title'),
             style: { left: `${state.pos.x}px`, top: `${state.pos.y}px`, '--dn-frame': `${state.frame}px` },
           },
-          h('style', { key: 'dsh-nudge-css' }, viewCss(state.quick)),
+          h('style', { key: 'dsh-nudge-css' }, viewCss(state.quick, state.answerColor)),
           attention
             ? h('span', { key: `attention-${state.attentionAt}`, className: 'dsh-nudge-attention-ring', 'aria-hidden': true })
             : null,
@@ -1036,8 +1035,8 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
                 draftOpen: state.nudgeDraftOpen === true,
                 allCount: state.presets.length,
                 rowRef: chipRowRef,
-                onSelect: (id) => runtime.setPreset(id),
-                onRun: turbo ? (id) => runtime.runPreset(id) : undefined,
+                onWrite: (id) => runtime.chipInsert(id),
+                onSend: (id) => runtime.chipSend(id),
                 onEdit: (id) => runtime.startNudgeEdit(id),
                 onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
                 onBeginDrag: (event, preset) => beginChipDrag(event, preset),
