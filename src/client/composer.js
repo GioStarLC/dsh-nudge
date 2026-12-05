@@ -36,6 +36,14 @@ import { React } from './react.js'
             // The phase tells a sent message apart from a deleted quote; the
             // input state publishes it next to the draft.
             readPhase: () => latest.current?.phase,
+            // The pictures and files waiting in the draft, and the shell's own
+            // removal path: the send carries them out, then clears them exactly
+            // as a manual remove would.
+            readAttachments: () => latest.current?.attachmentIds ?? [],
+            removeAttachment:
+              typeof inputActions?.removeAttachment === 'function'
+                ? (id) => inputActions.removeAttachment(id)
+                : undefined,
             // Insertion at the caret: the shell's own splice, which leaves
             // the rest of the document (and its undo step) alone. The write
             // path prefers it over rebuilding the whole draft.

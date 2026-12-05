@@ -165,8 +165,8 @@ import { readJson } from './storage.js'
       })
 
       /** Deliver one message into the on-screen session. */
-      function deliver(message) {
-        return delivery.deliver(message)
+      function deliver(message, extraParts) {
+        return delivery.deliver(message, extraParts)
       }
 
       /** End the in-flight wait; the delivery module owns its timers and watch. */
@@ -182,12 +182,32 @@ import { readJson } from './storage.js'
        * the side effects it needs: toast text, counters, delivery and the
        * auto-paste handoff on focus.
        */
+      /**
+       * Encode the draft attachments the composer is holding as prompt content
+       * parts. The shell's conversation service owns the draft; a missing
+       * service or a refused encode leaves the message text-only.
+       */
+      function serializeAttachments(ids) {
+        const conversation = ctx.get('conversation')
+        if (typeof conversation?.serializeDraftAttachments !== 'function') return undefined
+        let encoded
+        try {
+          encoded = conversation.serializeDraftAttachments(ids)
+        } catch {
+          return undefined
+        }
+        return Promise.resolve(encoded).then((result) =>
+          Array.isArray(result?.attachments) ? result.attachments : undefined,
+        )
+      }
+
       const insertion = createComposerInsertion({
         getState: () => state,
         setState,
         text,
         countStat: (field, id) => hostSync.countStat(field, id),
         deliver,
+        serializeAttachments,
         activePreset,
         onFocus: () => {
           // Auto-paste: the moment the caret lands in the composer, hand the

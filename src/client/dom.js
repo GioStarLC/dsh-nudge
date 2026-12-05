@@ -36,6 +36,42 @@ import { ANCHOR_SELECTOR, CONTEXT_CHARS, MAX_OCCURRENCES, WHOLE_PASSAGE_RATIO } 
       return (typeof value === 'string' ? value : '').replace(/\s+/g, '')
     }
 
+    /**
+     * How many kept characters sit before a live range point inside one block,
+     * or -1 when the point is not a text node of that block. The count follows
+     * the same projection as `packedMapOf`, so it names a position in packed
+     * text rather than a DOM node.
+     */
+    function packedOffsetOfPoint(block, node, offset) {
+      if (!block || !node || node.nodeType !== 3) return -1
+      const data = node.data ?? ''
+      const limit = Math.max(0, Math.min(Number(offset) || 0, data.length))
+      let before = 0
+      let found = -1
+      const walk = (current) => {
+        for (const child of current.childNodes ?? []) {
+          if (found !== -1) return
+          if (child === node) {
+            for (let at = 0; at < limit; at += 1) {
+              if (data.charAt(at).trim() !== '') before += 1
+            }
+            found = before
+            return
+          }
+          if (child.nodeType === 3) {
+            const childData = child.data ?? ''
+            for (let at = 0; at < childData.length; at += 1) {
+              if (childData.charAt(at).trim() !== '') before += 1
+            }
+          } else if (child.nodeType === 1 && !isHiddenElement(child)) {
+            walk(child)
+          }
+        }
+      }
+      walk(block)
+      return found
+    }
+
     /** Every visible kept character under a root, with its (node, offset) pair. */
     function packedMapOf(root) {
       let packed = ''
@@ -153,16 +189,34 @@ import { ANCHOR_SELECTOR, CONTEXT_CHARS, MAX_OCCURRENCES, WHOLE_PASSAGE_RATIO } 
     }
 
     /**
-     * The whole passages a selection touches, in document order.
+     * The whole passages a selection touches, in document order, and where the
+     * selection starts in the same whitespace-free projection.
      *
      * A selection inside a paragraph names that paragraph; one crossing several
      * names all of them. The innermost block wins, so a list item wrapping a
      * paragraph contributes its words once, and a flow item that carries no
      * block of its own stands for its whole text.
+     *
+     * `at` is the packed offset of the range's start inside `quote`, or -1 when
+     * the range starts on an element boundary. A paragraph that carries the
+     * same words twice is told apart by this offset, never by the first
+     * `indexOf` of the selected words.
      */
-    function passagesOfRange(range) {
-      const texts = passageBlocksOf(range).map(blockTextOf).filter((text) => text.trim() !== '')
-      return texts.length === 0 ? '' : texts.join('\n\n')
+    function passageOfRange(range) {
+      const texts = []
+      let at = -1
+      let cursor = 0
+      for (const block of passageBlocksOf(range)) {
+        const text = blockTextOf(block)
+        if (text.trim() === '') continue
+        if (at === -1 && typeof block.contains === 'function' && block.contains(range.startContainer)) {
+          const offset = packedOffsetOfPoint(block, range.startContainer, range.startOffset)
+          if (offset !== -1) at = cursor + offset
+        }
+        texts.push(text)
+        cursor += packedText(text).length
+      }
+      return { quote: texts.length === 0 ? '' : texts.join('\n\n'), at }
     }
 
     /**
@@ -353,4 +407,4 @@ import { ANCHOR_SELECTOR, CONTEXT_CHARS, MAX_OCCURRENCES, WHOLE_PASSAGE_RATIO } 
       return { start: best.index, end: best.index + anchor.quote.length }
     }
 
-export { elementOfNode, NON_TEXT_TAGS, isHiddenElement, packedText, packedMapOf, passagesOfRange, phraseOfPassage, rangeFromPacked, occurrencesOf, rectDistance, anchorFromRange, anchorFromQuote, sameRanges, locateAnchor }
+export { elementOfNode, NON_TEXT_TAGS, isHiddenElement, packedText, packedMapOf, passageOfRange, phraseOfPassage, rangeFromPacked, occurrencesOf, rectDistance, anchorFromRange, anchorFromQuote, sameRanges, locateAnchor }

@@ -249,8 +249,13 @@ export function createDelivery({ ctx, getState, setState, text }) {
         }, SETTLE_MS)
       }
 
-      /** Deliver one message into the on-screen session. */
-      function deliver(message) {
+      /**
+       * Deliver one message into the on-screen session. `extraParts` are the
+       * draft's encoded attachments; they ride along inside the same request.
+       * @param message - the text body.
+       * @param extraParts - prompt content parts appended after the text.
+       */
+      function deliver(message, extraParts) {
         if (typeof message !== 'string' || message.trim() === '') return false
         const target = resolveTarget(ctx) ?? getState().target
         if (!target) {
@@ -329,6 +334,11 @@ export function createDelivery({ ctx, getState, setState, text }) {
           }, IDLE_CONFIRM_MS)
         }
 
+        /** @type {DshPromptContentPart[]} */
+        const content = [{ type: 'text', text: message }]
+        if (Array.isArray(extraParts)) {
+          for (const part of extraParts) if (part) content.push(part)
+        }
         let request
         try {
           request = remote.prompt(
@@ -336,7 +346,7 @@ export function createDelivery({ ctx, getState, setState, text }) {
               requestId,
               sessionId: target.sessionId,
               mode,
-              content: [{ type: 'text', text: message }],
+              content,
               clientTimeZone: timeZoneOf(),
             },
             controller.signal,

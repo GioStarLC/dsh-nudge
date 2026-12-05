@@ -160,8 +160,9 @@ const SCENES = {
       return { view: 'settings.section', width: 560, height: 1600 }
     },
   },
-  // The composer's own left row: three pinned prompts, the rest folds into
-  // 「更多」. Rendered on its own because the bar lives in the shell's input row.
+  // The composer's own left row: three pinned prompts plus the entry that
+  // lists every quick input. Rendered on its own because the bar lives in the
+  // shell's input row.
   'input-bar': {
     bg: '#f3f4f6',
     drive: async (b) => {

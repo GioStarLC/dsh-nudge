@@ -234,15 +234,23 @@ check(
   const written = []
   const stats = []
   const sent = []
+  const sentParts = []
+  let attachmentIds = []
+  let serializeError
   let draft = ''
   const insertion = createComposerInsertion({
     getState: () => state,
     setState: (patch) => Object.assign(state, patch),
     text: (key) => key,
     countStat: (field, id) => stats.push([field, id]),
-    deliver: (message) => {
+    deliver: (message, parts) => {
       sent.push(message)
+      sentParts.push(parts)
       return true
+    },
+    serializeAttachments: (ids) => {
+      if (serializeError) return Promise.reject(serializeError)
+      return Promise.resolve(ids.map((id) => ({ type: 'image', mediaType: 'image/png', data: `data:${id}` })))
     },
     activePreset: () => state.presets[0],
     onFocus: () => {},
@@ -292,6 +300,43 @@ check(
     insertion.attachComposer({ readDraft: () => '   ', setDraft: () => {} })
     return insertion.composerHasText()
   })(), false)
+  // A draft holding a picture: the arrow sends text and picture as one
+  // message, then clears both. An unreadable picture leaves the text going
+  // and the picture kept for the next try.
+  attachmentIds = ['img-1']
+  draft = '带图\n第一条'
+  sent.length = 0
+  sentParts.length = 0
+  insertion.attachComposer({
+    readDraft: () => draft,
+    setDraft: (value) => {
+      draft = value
+    },
+    readAttachments: () => attachmentIds,
+    removeAttachment: (id) => {
+      attachmentIds = attachmentIds.filter((item) => item !== id)
+    },
+  })
+  check('composer: a send with a picture is accepted', insertion.sendDraft('p1'), true)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  same('composer: the picture rides in the same message', sentParts[0], [
+    { type: 'image', mediaType: 'image/png', data: 'data:img-1' },
+  ])
+  check('composer: the text is still whole', sent[0], '带图\n第一条')
+  check('composer: the picture leaves the draft', attachmentIds.length, 0)
+  check('composer: the draft text clears too', draft, '')
+
+  attachmentIds = ['img-2']
+  draft = '还在\n第一条'
+  serializeError = new Error('not ready')
+  sent.length = 0
+  sentParts.length = 0
+  check('composer: an unready picture still sends the text', insertion.sendDraft('p1'), true)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  same('composer: the text goes alone', sent, ['还在\n第一条'])
+  same('composer: nothing rides along', sentParts[0], undefined)
+  check('composer: the unready picture stays', attachmentIds.join(','), 'img-2')
+  serializeError = undefined
   insertion.detachComposer(undefined)
 }
 

@@ -154,7 +154,7 @@ export function storageStub() {
  * @returns the sandbox handles used by the checks and the preview renderer.
  */
 export async function boot(options = {}) {
-  const calls = { prompt: [] }
+  const calls = { prompt: [], released: [] }
   const injects = []
   const registrations = []
   const effects = []
@@ -175,6 +175,24 @@ export async function boot(options = {}) {
     uiSession: { sessionStatus: statusMap },
     'remote.session': remoteSession,
     remote: { session: remoteSession },
+    // The shell's draft-attachment face: encode what the composer holds. A
+    // check can force an encode failure to exercise the text-only fallback.
+    conversation: {
+      serializeDraftAttachments: async (ids) => {
+        if (options.attachmentsFail === true) throw new Error('attachment unavailable')
+        return {
+          attachments: ids.map((id) => ({
+            type: 'image',
+            mediaType: 'image/png',
+            data: `data:${id}`,
+            name: `${id}.png`,
+          })),
+        }
+      },
+      releaseDraftAttachment: (id) => {
+        calls.released.push(id)
+      },
+    },
     locale: undefined,
     shortcuts: options.shortcuts,
   }

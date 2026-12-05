@@ -22,7 +22,7 @@ import { presetOf } from './presets.js'
      * @returns the composer handle surface and the three insertion entry points.
      */
     function createComposerInsertion(deps) {
-      const { getState, setState, text, countStat, deliver, activePreset, onFocus } = deps
+      const { getState, setState, text, countStat, deliver, serializeAttachments, activePreset, onFocus } = deps
 
       /** The mounted composer bridge, when a conversation input is on screen. */
       let composer
@@ -128,8 +128,8 @@ import { presetOf } from './presets.js'
 
       /**
        * The bar's arrow: send the draft as it stands, composing the preset in
-       * when the label's write has not reached the reader yet. A failed send
-       * keeps the draft as it was.
+       * when the label's write has not reached the reader yet. Its pictures go
+       * out inside the same message; a failed send keeps the draft as it was.
        */
       function sendDraft(id) {
         const handle = composer
@@ -152,14 +152,53 @@ import { presetOf } from './presets.js'
           draft = draft.trim() === '' ? body : `${draft}${draft.endsWith('\n') ? '' : '\n'}${body}`
         }
         if (draft.trim() === '') return false
-        if (!deliver(draft)) return false
+        let ids = []
+        try {
+          ids = handle.readAttachments?.() ?? []
+        } catch {
+          ids = []
+        }
+        if (!Array.isArray(ids) || ids.length === 0) {
+          if (!deliver(draft)) return false
+          settleSend(handle, id)
+          return true
+        }
+        const pending = ids.slice()
+        // One message: the text first, the draft's pictures right behind it.
+        // When the shell cannot encode one yet, the text still goes alone and
+        // the picture stays in the draft for the next try.
+        Promise.resolve()
+          .then(() => (typeof serializeAttachments === 'function' ? serializeAttachments(pending) : undefined))
+          .then(
+            (parts) => {
+              const extra = Array.isArray(parts) ? parts : undefined
+              if (!deliver(draft, extra)) return
+              if (extra !== undefined) {
+                for (const value of pending) {
+                  try {
+                    handle.removeAttachment?.(value)
+                  } catch {
+                    /* the draft keeps it if the shell refuses the removal */
+                  }
+                }
+              }
+              settleSend(handle, id)
+            },
+            () => {
+              if (deliver(draft)) settleSend(handle, id)
+            },
+          )
+        return true
+      }
+
+      /** Clear the draft and count the send once the message is on its way. */
+      function settleSend(handle, id) {
         try {
           handle.setDraft('')
         } catch {
           /* the text stays if the shell refuses the clear */
         }
         countStat('send', id)
-        return true
       }
 
       /** The live handle, for the batch writer that needs the same action face. */

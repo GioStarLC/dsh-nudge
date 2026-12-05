@@ -58,6 +58,21 @@ interface DshShortcutService {
   registry?: { invoke?: (id: string, context?: unknown) => unknown }
 }
 
+/** One part of the message the composer sends. */
+type DshPromptContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mediaType: string; data: string; name?: string }
+  | { type: 'file'; receiptId: string }
+
+/** The shell's draft-attachment face: encode what the composer holds so a
+ *  message sent outside the shell's own submit still carries its pictures. */
+interface DshConversationService {
+  serializeDraftAttachments?: (
+    ids: readonly string[],
+  ) => { attachments?: DshPromptContentPart[] } | Promise<{ attachments?: DshPromptContentPart[] }>
+  releaseDraftAttachment?: (id: string) => void
+}
+
 /** Services this plugin reads from `ctx.get(...)`. */
 interface DshContextServices {
   locale?: DshLocaleService
@@ -65,6 +80,7 @@ interface DshContextServices {
   uiSession?: DshSessionStatusService
   'remote.session'?: DshRemoteSession
   remote?: { session?: DshRemoteSession }
+  conversation?: DshConversationService
   shortcuts?: DshShortcutService
 }
 

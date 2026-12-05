@@ -58,6 +58,14 @@ const h = React.createElement;
             // The phase tells a sent message apart from a deleted quote; the
             // input state publishes it next to the draft.
             readPhase: () => latest.current?.phase,
+            // The pictures and files waiting in the draft, and the shell's own
+            // removal path: the send carries them out, then clears them exactly
+            // as a manual remove would.
+            readAttachments: () => latest.current?.attachmentIds ?? [],
+            removeAttachment:
+              typeof inputActions?.removeAttachment === 'function'
+                ? (id) => inputActions.removeAttachment(id)
+                : undefined,
             // Insertion at the caret: the shell's own splice, which leaves
             // the rest of the document (and its undo step) alone. The write
             // path prefers it over rebuilding the whole draft.
@@ -322,24 +330,29 @@ const h = React.createElement;
     const EVENT_RECEIPT_MS = 15000;
 
 /**
- * The pinned prompts on the composer's own left row.
+ * The prompts on the composer's own left row.
  *
- * A slot entry that renders each pinned prompt as one pill of fixed width: the
- * name is centred and the pill keeps room on both sides for the two ends. At
- * rest that room is empty; hovering (or focusing) fades two small icons into
- * it and names each end by tinting the half under the pointer. The left half
- * writes the prompt into the draft, the right half appends it and sends. The
- * pill never changes size, so nothing on the row moves.
+ * Pinned prompts render as pills of fixed width: the name is centred and the
+ * pill keeps room on both sides for the two ends. At rest that room is empty;
+ * hovering (or focusing) fades two small icons into it. The left half writes
+ * the prompt into the draft, the right half appends it and sends. The pill
+ * never changes size, so nothing on the row moves.
+ *
+ * The row ends with one list button. It opens a panel listing every quick
+ * input — pinned or not — and each row in it carries the same two ends: the
+ * label writes the prompt into the draft, the arrow on its right appends and
+ * sends. The panel opens on hover or on focus, so a click opens it too, and
+ * Escape hands the focus back.
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
 
-    /** How many pinned prompts the bar shows before it folds the rest. */
+    /** How many pinned prompts the row shows before the rest live in the panel. */
     const MAX_BAR_PROMPTS = 4;
 
     /**
-     * Style for the pinned prompts. It rides the entry itself: the bar lives in
-     * the shell's input row, outside the window's own stylesheet.
+     * Style for the row. It rides the entry itself: the row lives in the
+     * shell's input row, outside the window's own stylesheet.
      */
     const INPUT_BAR_CSS = `
 .dsh-nudge-input-bar{display:inline-flex;align-items:center;gap:8px;min-width:0}
@@ -358,22 +371,31 @@ const h = React.createElement;
 .dsh-nudge-bar-ico.l{left:8px}
 .dsh-nudge-bar-ico.r{right:8px}
 .dsh-nudge-bar-item:hover .dsh-nudge-bar-ico,.dsh-nudge-bar-item:focus-within .dsh-nudge-bar-ico{opacity:1;transform:none}
-.dsh-nudge-bar-more{position:relative;display:inline-flex}
-.dsh-nudge-bar-more .dsh-nudge-bar-chip{height:24px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;cursor:pointer}
-.dsh-nudge-bar-more .dsh-nudge-bar-chip:hover{background:var(--dn-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#1a1a1a)}
-.dsh-nudge-bar-more .dsh-nudge-bar-menu{display:none}
-.dsh-nudge-bar-more:hover .dsh-nudge-bar-menu,.dsh-nudge-bar-more:focus-within .dsh-nudge-bar-menu{display:flex}
-.dsh-nudge-bar-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:60;flex-direction:column;min-width:132px;max-height:240px;overflow:auto;padding:4px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 30px rgba(0,0,0,.16)}
-.dsh-nudge-bar-menu-item{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;line-height:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.dsh-nudge-bar-menu-item:hover{background:var(--dn-hover,rgba(127,127,127,.12))}
+/* The all-prompts entry: one square list button at the end of the row. */
+.dsh-nudge-bar-all{position:relative;display:inline-flex}
+.dsh-nudge-bar-all-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease}
+.dsh-nudge-bar-all:hover .dsh-nudge-bar-all-btn,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-btn{background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.dsh-nudge-bar-all-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+.dsh-nudge-bar-all .dsh-nudge-bar-all-menu{display:none}
+.dsh-nudge-bar-all:hover .dsh-nudge-bar-all-menu,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-menu{display:flex}
+.dsh-nudge-bar-all-menu{position:absolute;right:0;bottom:calc(100% + 6px);z-index:60;flex-direction:column;min-width:184px;max-width:260px;max-height:264px;overflow:auto;padding:4px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 30px rgba(0,0,0,.16)}
+.dsh-nudge-bar-all-row{display:flex;align-items:center;height:28px;border-radius:6px}
+.dsh-nudge-bar-all-row:hover,.dsh-nudge-bar-all-row:focus-within{background:var(--dn-hover,rgba(127,127,127,.12))}
+.dsh-nudge-bar-all-pick{flex:1;min-width:0;height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;line-height:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.dsh-nudge-bar-all-pick:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+/* The send arrow is the row's right half: it fades in with the row. */
+.dsh-nudge-bar-all-send{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-right:2px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;opacity:0;transition:opacity 110ms ease,background 110ms ease,color 110ms ease}
+.dsh-nudge-bar-all-row:hover .dsh-nudge-bar-all-send,.dsh-nudge-bar-all-row:focus-within .dsh-nudge-bar-all-send{opacity:1}
+.dsh-nudge-bar-all-send:hover{background:rgba(127,127,127,.16);color:var(--dsw-alias-label-primary,#1a1a1a)}
+.dsh-nudge-bar-all-send:focus-visible{opacity:1;outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
 `;
 
-    /** One 12px stroke glyph, drawn in the pill's reserved room. */
-    const icon = (side, d) =>
+    /** One 12px stroke glyph. */
+    const glyph = (className, d) =>
       h(
         'svg',
         {
-          className: `dsh-nudge-bar-ico ${side}`,
+          className,
           viewBox: '0 0 12 12',
           width: 12,
           height: 12,
@@ -387,11 +409,19 @@ const h = React.createElement;
         h('path', { d }),
       );
 
+    /** Glyph paths: the list mark and the two ends of a row. */
+    const LIST_ICON = 'M2 3h8M2 6h8M2 9h8';
+    const INSERT_ICON = 'M6 2.5v7M2.5 6h7';
+    const SEND_ICON = 'M6 9.5V2.5M2.8 5.6 6 2.4l3.2 3.2';
+
     /**
-     * Pinned prompts on the composer's own left row. The left half of a pill
+     * The prompts on the composer's own left row. The left half of a pill
      * appends the prompt to the draft on a new line; the right half appends it
-     * and sends the draft as it stands. The bar never sends on its own — that
+     * and sends the draft as it stands. The row never sends on its own — that
      * needs the explicit press — and never moves the window.
+     *
+     * The list button at the end opens the full list: every quick input, in
+     * settings order, each row writing on its label and sending on its arrow.
      * @param runtime - the window runtime.
      * @returns the slot component.
      */
@@ -404,10 +434,9 @@ const h = React.createElement;
       return function NudgeInputBar() {
         const state = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot, runtime.getSnapshot);
         const presets = Array.isArray(state.presets) ? state.presets : [];
+        if (presets.length === 0) return null
         const pinned = presets.filter((preset) => preset.pinned === true);
-        if (pinned.length === 0) return null
         const shown = pinned.slice(0, MAX_BAR_PROMPTS);
-        const rest = pinned.slice(MAX_BAR_PROMPTS);
         // Keeping the press from moving focus keeps the caret and the native
         // selection in the composer while the click lands.
         const keepFocus = (event) => {
@@ -425,18 +454,80 @@ const h = React.createElement;
               onMouseDown: keepFocus,
               onClick,
             },
-            icon(className.startsWith('l') ? 'l' : 'r', d),
+            glyph(`dsh-nudge-bar-ico ${className.startsWith('l') ? 'l' : 'r'}`, d),
           );
         const chip = (preset) =>
           h(
             'span',
             { key: preset.id, className: 'dsh-nudge-bar-item', title: `${preset.label}\n${preset.text}` },
             h('span', { className: 'dsh-nudge-bar-chip' }, preset.label),
-            side(preset, 'l dsh-nudge-bar-insert', runtime.text('insert'), 'M6 2.5v7M2.5 6h7', () =>
+            side(preset, 'l dsh-nudge-bar-insert', runtime.text('insert'), INSERT_ICON, () =>
               runtime.insertPreset(preset.id),
             ),
-            side(preset, 'r dsh-nudge-bar-send', runtime.text('sendPrompt'), 'M6 9.5V2.5M2.8 5.6 6 2.4l3.2 3.2', () =>
+            side(preset, 'r dsh-nudge-bar-send', runtime.text('sendPrompt'), SEND_ICON, () =>
               runtime.sendDraft(preset.id),
+            ),
+          );
+        // Selecting a row drops the focus the panel opened on, so the panel
+        // closes once the pointer leaves the row.
+        const pick = (preset, event) => {
+          event?.currentTarget?.blur?.();
+          runtime.insertPreset(preset.id);
+        };
+        const fire = (preset, event) => {
+          event?.currentTarget?.blur?.();
+          runtime.sendDraft(preset.id);
+        };
+        // Arrow keys walk the panel; Enter and Space are the buttons' own.
+        /** @returns {any} */
+        const focusedNode = () => (typeof document !== 'undefined' ? document.activeElement : null);
+        const walk = (event) => {
+          const key = event?.key;
+          if (key === 'Escape') {
+            focusedNode()?.blur?.();
+            return
+          }
+          if (key !== 'ArrowDown' && key !== 'ArrowUp') return
+          event.preventDefault?.();
+          const menu = event.currentTarget;
+          /** @type {any[]} */
+          const picks =
+            menu && typeof menu.querySelectorAll === 'function'
+              ? Array.from(menu.querySelectorAll('.dsh-nudge-bar-all-pick'))
+              : [];
+          if (picks.length === 0) return
+          const current = picks.indexOf(focusedNode());
+          const step = key === 'ArrowDown' ? 1 : -1;
+          const next = current < 0 ? (step > 0 ? 0 : picks.length - 1) : (current + step + picks.length) % picks.length;
+          picks[next]?.focus?.();
+        };
+        const row = (preset) =>
+          h(
+            'div',
+            { key: preset.id, className: 'dsh-nudge-bar-all-row', role: 'none' },
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'menuitem',
+                className: 'dsh-nudge-bar-all-pick',
+                title: preset.text,
+                'aria-label': `${runtime.text('insert')}：${preset.label}`,
+                onClick: (event) => pick(preset, event),
+              },
+              preset.label,
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'menuitem',
+                className: 'dsh-nudge-bar-all-send',
+                title: runtime.text('sendPrompt'),
+                'aria-label': `${runtime.text('sendPrompt')}：${preset.label}`,
+                onClick: (event) => fire(preset, event),
+              },
+              glyph('dsh-nudge-bar-all-send-ico', SEND_ICON),
             ),
           );
         return h(
@@ -444,41 +535,27 @@ const h = React.createElement;
           { className: 'dsh-nudge-input-bar' },
           h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS),
           ...shown.map(chip),
-          rest.length === 0
-            ? null
-            : h(
-                'span',
-                { key: 'more', className: 'dsh-nudge-bar-more' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsh-nudge-bar-chip',
-                    'aria-haspopup': 'menu',
-                    'aria-label': runtime.text('morePrompts'),
-                    onMouseDown: keepFocus,
-                  },
-                  runtime.text('morePrompts'),
-                ),
-                h(
-                  'div',
-                  { className: 'dsh-nudge-bar-menu', role: 'menu' },
-                  ...rest.map((preset) =>
-                    h(
-                      'button',
-                      {
-                        key: preset.id,
-                        type: 'button',
-                        role: 'menuitem',
-                        className: 'dsh-nudge-bar-menu-item',
-                        title: preset.text,
-                        onClick: () => runtime.insertPreset(preset.id),
-                      },
-                      preset.label,
-                    ),
-                  ),
-                ),
-              ),
+          h(
+            'span',
+            { key: 'all', className: 'dsh-nudge-bar-all' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-nudge-bar-all-btn',
+                'aria-haspopup': 'menu',
+                'aria-label': runtime.text('allPrompts'),
+                title: runtime.text('allPrompts'),
+                onMouseDown: keepFocus,
+              },
+              glyph('dsh-nudge-bar-all-ico', LIST_ICON),
+            ),
+            h(
+              'div',
+              { className: 'dsh-nudge-bar-all-menu', role: 'menu', 'aria-label': runtime.text('allPrompts'), onKeyDown: walk },
+              ...presets.map(row),
+            ),
+          ),
         )
       }
     }
@@ -614,7 +691,7 @@ const h = React.createElement;
       placeInput: '输入框',
       placeInputShort: '框',
       placeInputHint: '显示在输入框下面那一行，点一下写进输入框',
-      morePrompts: '更多',
+      allPrompts: '全部快捷输入',
       presetTextRequired: '内容不能为空。',
       expandAllPresets: '全部展开',
       collapseAllPresets: '全部折叠',
@@ -793,7 +870,7 @@ const h = React.createElement;
       placeInput: 'Input',
       placeInputShort: 'I',
       placeInputHint: 'Shown on the row under the input; one click writes it into the box',
-      morePrompts: 'More',
+      allPrompts: 'All quick inputs',
       presetTextRequired: 'The text cannot be empty.',
       expandAllPresets: 'Expand all',
       collapseAllPresets: 'Collapse all',
@@ -1572,6 +1649,42 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
       return (typeof value === 'string' ? value : '').replace(/\s+/g, '')
     }
 
+    /**
+     * How many kept characters sit before a live range point inside one block,
+     * or -1 when the point is not a text node of that block. The count follows
+     * the same projection as `packedMapOf`, so it names a position in packed
+     * text rather than a DOM node.
+     */
+    function packedOffsetOfPoint(block, node, offset) {
+      if (!block || !node || node.nodeType !== 3) return -1
+      const data = node.data ?? '';
+      const limit = Math.max(0, Math.min(Number(offset) || 0, data.length));
+      let before = 0;
+      let found = -1;
+      const walk = (current) => {
+        for (const child of current.childNodes ?? []) {
+          if (found !== -1) return
+          if (child === node) {
+            for (let at = 0; at < limit; at += 1) {
+              if (data.charAt(at).trim() !== '') before += 1;
+            }
+            found = before;
+            return
+          }
+          if (child.nodeType === 3) {
+            const childData = child.data ?? '';
+            for (let at = 0; at < childData.length; at += 1) {
+              if (childData.charAt(at).trim() !== '') before += 1;
+            }
+          } else if (child.nodeType === 1 && !isHiddenElement(child)) {
+            walk(child);
+          }
+        }
+      };
+      walk(block);
+      return found
+    }
+
     /** Every visible kept character under a root, with its (node, offset) pair. */
     function packedMapOf(root) {
       let packed = '';
@@ -1689,16 +1802,34 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
     }
 
     /**
-     * The whole passages a selection touches, in document order.
+     * The whole passages a selection touches, in document order, and where the
+     * selection starts in the same whitespace-free projection.
      *
      * A selection inside a paragraph names that paragraph; one crossing several
      * names all of them. The innermost block wins, so a list item wrapping a
      * paragraph contributes its words once, and a flow item that carries no
      * block of its own stands for its whole text.
+     *
+     * `at` is the packed offset of the range's start inside `quote`, or -1 when
+     * the range starts on an element boundary. A paragraph that carries the
+     * same words twice is told apart by this offset, never by the first
+     * `indexOf` of the selected words.
      */
-    function passagesOfRange(range) {
-      const texts = passageBlocksOf(range).map(blockTextOf).filter((text) => text.trim() !== '');
-      return texts.length === 0 ? '' : texts.join('\n\n')
+    function passageOfRange(range) {
+      const texts = [];
+      let at = -1;
+      let cursor = 0;
+      for (const block of passageBlocksOf(range)) {
+        const text = blockTextOf(block);
+        if (text.trim() === '') continue
+        if (at === -1 && typeof block.contains === 'function' && block.contains(range.startContainer)) {
+          const offset = packedOffsetOfPoint(block, range.startContainer, range.startOffset);
+          if (offset !== -1) at = cursor + offset;
+        }
+        texts.push(text);
+        cursor += packedText(text).length;
+      }
+      return { quote: texts.length === 0 ? '' : texts.join('\n\n'), at }
     }
 
     /**
@@ -3279,9 +3410,12 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
         const draft = getState().annotationDraft;
         if (!draft || typeof draft.quote !== 'string' || draft.quote.trim() === '') return false
         let quote = draft.quote;
+        let at = -1;
         if (draft.range != null) {
           try {
-            quote = passagesOfRange(draft.range) || draft.quote;
+            const passage = passageOfRange(draft.range);
+            quote = passage.quote || draft.quote;
+            at = passage.at;
           } catch {
             quote = draft.quote;
           }
@@ -3298,10 +3432,13 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
         if (anchor === null) recordAnchorMiss(quote);
         // Where the marked words sit inside the highlighted paragraph, in the
         // same whitespace-free projection the anchor uses. The purple span is
-        // measured from it, so the mark survives a note edit.
+        // measured from it, so the mark survives a note edit. The range names
+        // the occurrence; the first `indexOf` only answers a boundary start.
         const packed = packedText(quote);
         const packedAnswer = packedText(draft.quote);
-        const at = packedAnswer === '' ? -1 : packed.indexOf(packedAnswer);
+        if (at < 0 || packed.slice(at, at + packedAnswer.length) !== packedAnswer) {
+          at = packedAnswer === '' ? -1 : packed.indexOf(packedAnswer);
+        }
         const annotation = {
           id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
           quote,
@@ -3574,7 +3711,7 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
      * @returns the composer handle surface and the three insertion entry points.
      */
     function createComposerInsertion(deps) {
-      const { getState, setState, text, countStat, deliver, activePreset, onFocus } = deps;
+      const { getState, setState, text, countStat, deliver, serializeAttachments, activePreset, onFocus } = deps;
 
       /** The mounted composer bridge, when a conversation input is on screen. */
       let composer;
@@ -3680,8 +3817,8 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
 
       /**
        * The bar's arrow: send the draft as it stands, composing the preset in
-       * when the label's write has not reached the reader yet. A failed send
-       * keeps the draft as it was.
+       * when the label's write has not reached the reader yet. Its pictures go
+       * out inside the same message; a failed send keeps the draft as it was.
        */
       function sendDraft(id) {
         const handle = composer;
@@ -3704,14 +3841,53 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
           draft = draft.trim() === '' ? body : `${draft}${draft.endsWith('\n') ? '' : '\n'}${body}`;
         }
         if (draft.trim() === '') return false
-        if (!deliver(draft)) return false
+        let ids = [];
+        try {
+          ids = handle.readAttachments?.() ?? [];
+        } catch {
+          ids = [];
+        }
+        if (!Array.isArray(ids) || ids.length === 0) {
+          if (!deliver(draft)) return false
+          settleSend(handle, id);
+          return true
+        }
+        const pending = ids.slice();
+        // One message: the text first, the draft's pictures right behind it.
+        // When the shell cannot encode one yet, the text still goes alone and
+        // the picture stays in the draft for the next try.
+        Promise.resolve()
+          .then(() => (typeof serializeAttachments === 'function' ? serializeAttachments(pending) : undefined))
+          .then(
+            (parts) => {
+              const extra = Array.isArray(parts) ? parts : undefined;
+              if (!deliver(draft, extra)) return
+              if (extra !== undefined) {
+                for (const value of pending) {
+                  try {
+                    handle.removeAttachment?.(value);
+                  } catch {
+                    /* the draft keeps it if the shell refuses the removal */
+                  }
+                }
+              }
+              settleSend(handle, id);
+            },
+            () => {
+              if (deliver(draft)) settleSend(handle, id);
+            },
+          );
+        return true
+      }
+
+      /** Clear the draft and count the send once the message is on its way. */
+      function settleSend(handle, id) {
         try {
           handle.setDraft('');
         } catch {
           /* the text stays if the shell refuses the clear */
         }
         countStat('send', id);
-        return true
       }
 
       /** The live handle, for the batch writer that needs the same action face. */
@@ -3970,8 +4146,13 @@ function createDelivery({ ctx, getState, setState, text }) {
         }, SETTLE_MS);
       }
 
-      /** Deliver one message into the on-screen session. */
-      function deliver(message) {
+      /**
+       * Deliver one message into the on-screen session. `extraParts` are the
+       * draft's encoded attachments; they ride along inside the same request.
+       * @param message - the text body.
+       * @param extraParts - prompt content parts appended after the text.
+       */
+      function deliver(message, extraParts) {
         if (typeof message !== 'string' || message.trim() === '') return false
         const target = resolveTarget(ctx) ?? getState().target;
         if (!target) {
@@ -4050,6 +4231,11 @@ function createDelivery({ ctx, getState, setState, text }) {
           }, IDLE_CONFIRM_MS);
         }
 
+        /** @type {DshPromptContentPart[]} */
+        const content = [{ type: 'text', text: message }];
+        if (Array.isArray(extraParts)) {
+          for (const part of extraParts) if (part) content.push(part);
+        }
         let request;
         try {
           request = remote.prompt(
@@ -4057,7 +4243,7 @@ function createDelivery({ ctx, getState, setState, text }) {
               requestId,
               sessionId: target.sessionId,
               mode,
-              content: [{ type: 'text', text: message }],
+              content,
               clientTimeZone: timeZoneOf(),
             },
             controller.signal,
@@ -6542,8 +6728,8 @@ function createDelivery({ ctx, getState, setState, text }) {
       });
 
       /** Deliver one message into the on-screen session. */
-      function deliver(message) {
-        return delivery.deliver(message)
+      function deliver(message, extraParts) {
+        return delivery.deliver(message, extraParts)
       }
 
       /** End the in-flight wait; the delivery module owns its timers and watch. */
@@ -6559,12 +6745,32 @@ function createDelivery({ ctx, getState, setState, text }) {
        * the side effects it needs: toast text, counters, delivery and the
        * auto-paste handoff on focus.
        */
+      /**
+       * Encode the draft attachments the composer is holding as prompt content
+       * parts. The shell's conversation service owns the draft; a missing
+       * service or a refused encode leaves the message text-only.
+       */
+      function serializeAttachments(ids) {
+        const conversation = ctx.get('conversation');
+        if (typeof conversation?.serializeDraftAttachments !== 'function') return undefined
+        let encoded;
+        try {
+          encoded = conversation.serializeDraftAttachments(ids);
+        } catch {
+          return undefined
+        }
+        return Promise.resolve(encoded).then((result) =>
+          Array.isArray(result?.attachments) ? result.attachments : undefined,
+        )
+      }
+
       const insertion = createComposerInsertion({
         getState: () => state,
         setState,
         text,
         countStat: (field, id) => hostSync.countStat(field, id),
         deliver,
+        serializeAttachments,
         activePreset,
         onFocus: () => {
           // Auto-paste: the moment the caret lands in the composer, hand the

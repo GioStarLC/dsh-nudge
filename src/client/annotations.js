@@ -16,7 +16,7 @@ import {
   FLASH_HOLD_MS,
   SELF_SELECTOR,
 } from './constants.js'
-import { anchorFromQuote, anchorFromRange, packedText, passagesOfRange, phraseOfPassage } from './dom.js'
+import { anchorFromQuote, anchorFromRange, packedText, passageOfRange, phraseOfPassage } from './dom.js'
 import { rectValue, viewport } from './geometry.js'
 import { annotationBlock, annotationNoteLine, blockBreak, quoteMarkdown, tidyQuote } from './annotation-text.js'
 import { saveNotesOfSession } from './notes.js'
@@ -482,9 +482,12 @@ import { answerColorLabelKey, frameLabelKey, isAnswerColor, isFrameWidth } from 
         const draft = getState().annotationDraft
         if (!draft || typeof draft.quote !== 'string' || draft.quote.trim() === '') return false
         let quote = draft.quote
+        let at = -1
         if (draft.range != null) {
           try {
-            quote = passagesOfRange(draft.range) || draft.quote
+            const passage = passageOfRange(draft.range)
+            quote = passage.quote || draft.quote
+            at = passage.at
           } catch {
             quote = draft.quote
           }
@@ -501,10 +504,13 @@ import { answerColorLabelKey, frameLabelKey, isAnswerColor, isFrameWidth } from 
         if (anchor === null) recordAnchorMiss(quote)
         // Where the marked words sit inside the highlighted paragraph, in the
         // same whitespace-free projection the anchor uses. The purple span is
-        // measured from it, so the mark survives a note edit.
+        // measured from it, so the mark survives a note edit. The range names
+        // the occurrence; the first `indexOf` only answers a boundary start.
         const packed = packedText(quote)
         const packedAnswer = packedText(draft.quote)
-        const at = packedAnswer === '' ? -1 : packed.indexOf(packedAnswer)
+        if (at < 0 || packed.slice(at, at + packedAnswer.length) !== packedAnswer) {
+          at = packedAnswer === '' ? -1 : packed.indexOf(packedAnswer)
+        }
         const annotation = {
           id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
           quote,

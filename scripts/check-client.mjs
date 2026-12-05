@@ -83,7 +83,11 @@ function expandTree(node) {
   check('settings entry id', settings?.entry.id, 'dsh-nudge')
   check('composer bridge entry id', bridge?.entry.id, 'dsh-nudge')
   check('input bar entry id', inputBar?.entry.id, 'dsh-nudge')
-  check('input bar renders nothing while nothing is pinned', inputBar?.Component?.({}), null)
+  check(
+    'input bar keeps the all entry while nothing is pinned',
+    Boolean(findByClass(inputBar?.Component?.({}), 'dsh-nudge-bar-all-btn')),
+    true,
+  )
   check('composer bridge renders no DOM', bridge?.Component?.({}), null)
   check('settings label is lazy and localized', typeof settings?.entry.label, 'function')
   includes('settings label text', settings?.entry.label?.(), '状态')
@@ -1491,6 +1495,27 @@ function composerFocus() {
 }
 
 {
+  // The real bridge hands the draft's pictures to the send path: the input
+  // store's attachmentIds go out with the text and the shell's own removal is
+  // asked to clear them afterwards.
+  const booted = await boot({})
+  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
+  await tick()
+  const removed = []
+  const bridge = booted.registrations.find((item) => item.entry.name === 'conversation.input.overlay')
+  bridge.Component({
+    inputActions: { setDraft: () => {}, removeAttachment: (id) => removed.push(id) },
+    useInput: (selector) => selector({ draft: '桥接草稿', attachmentIds: ['a1'] }),
+  })
+  const preset = booted.runtime.getSnapshot().presets[0]
+  booted.runtime.sendDraft(preset.id)
+  await sleep(20)
+  const content = booted.calls.prompt[0]?.request?.content ?? []
+  check('bridge: the draft picture goes out with the send', content.map((part) => part.type).join(','), 'text,image')
+  check('bridge: the sent picture is removed from the draft', removed.join(','), 'a1')
+}
+
+{
   const booted = await boot({})
   const writes = []
   booted.sandbox.document = composerFocus()
@@ -1831,6 +1856,47 @@ function passageFlowStub(key, passages) {
   const replaced = booted.runtime.getSnapshot().annotations
   check('answer: the same passage is replaced, not stacked', replaced.length, 2)
   check('answer: the newer note wins', replaced[1].note, '第二段')
+}
+
+{
+  // The same words twice in one paragraph: the mark lands on the occurrence the
+  // user selected, not on the first `indexOf` match.
+  const booted = await boot({})
+  booted.sandbox.document.createRange = () => ({
+    setStart() {},
+    setEnd() {},
+    getBoundingClientRect: () => ({ left: 100, top: 300, right: 220, bottom: 320 }),
+  })
+  const passage = passageStub('P', '这个东西我建议弹出建议两个字')
+  const flow = passageFlowStub('turn-dup', [passage])
+  booted.sandbox.document.querySelectorAll = (selector) =>
+    selector === '[data-chat-anchor-key]' ? [flow] : []
+  const range = {
+    commonAncestorContainer: passage.textNode,
+    startContainer: passage.textNode,
+    startOffset: 9,
+    endContainer: passage.textNode,
+    endOffset: 11,
+    collapsed: false,
+    getBoundingClientRect: () => ({ left: 100, top: 300, right: 140, bottom: 320 }),
+    intersectsNode: (node) => node === passage.textNode,
+  }
+  booted.sandbox.getSelection = () => ({
+    rangeCount: 1,
+    isCollapsed: false,
+    toString: () => '建议',
+    anchorNode: passage.textNode,
+    anchorOffset: 9,
+    focusNode: passage.textNode,
+    focusOffset: 11,
+    getRangeAt: () => range,
+    removeAllRanges() {},
+  })
+  check('answer: a repeated word is captured', booted.runtime.captureSelection(), true)
+  check('answer: a repeated word is accepted', booted.runtime.markAsAnswer(), true)
+  const note = booted.runtime.getSnapshot().annotations[0]
+  check('answer: the mark starts at the selected occurrence', note.answer?.start, 9)
+  check('answer: the mark keeps the selected length', note.answer?.length, 2)
 }
 
 {
@@ -2771,10 +2837,19 @@ function countedFlowItem(key, text, counter) {
   check('input bar: the window place does not gate the bar', booted.runtime.setPresetEnabled(first.id, false), true)
   check('input bar: a window-off prompt stays in the bar', Boolean(findByClass(entry.Component(), 'dsh-nudge-bar-chip')), true)
   check('input bar: unpinning accepted', booted.runtime.setPresetPinned(first.id, false), true)
-  check('input bar: with both places off nothing renders', entry.Component(), null)
+  check(
+    'input bar: the all entry stays with nothing pinned',
+    Boolean(findByClass(entry.Component(), 'dsh-nudge-bar-all-btn')),
+    true,
+  )
+  check(
+    'input bar: no chip without a pin',
+    (findAllByClass(entry.Component(), 'dsh-nudge-bar-chip') ?? []).length,
+    0,
+  )
   check('input bar: window place back on', booted.runtime.setPresetEnabled(first.id, true), true)
 
-  // Five pinned prompts: four chips plus the folded rest.
+  // Five pinned prompts: four chips on the row, the panel still lists all.
   for (const label of ['临时甲', '临时乙']) {
     const added = booted.runtime.addPreset(label, '内容' + label)
     if (added.ok) booted.runtime.setPresetPinned(added.id, true)
@@ -2782,13 +2857,23 @@ function countedFlowItem(key, text, counter) {
   for (const preset of booted.runtime.getSnapshot().presets.slice(0, 5)) {
     booted.runtime.setPresetPinned(preset.id, true)
   }
-  const pinned = booted.runtime.getSnapshot().presets.filter((item) => item.pinned === true)
   const full = entry.Component()
-  check('input bar: four chips plus the more button', (findAllByClass(full, 'dsh-nudge-bar-chip') ?? []).length, 5)
+  check('input bar: four chips, the rest stay out of the row', (findAllByClass(full, 'dsh-nudge-bar-chip') ?? []).length, 4)
+  check('input bar: the all entry is a list button', Boolean(findByClass(full, 'dsh-nudge-bar-all-btn')), true)
+  const total = booted.runtime.getSnapshot().presets.length
+  check('input bar: the panel lists every quick input', (findAllByClass(full, 'dsh-nudge-bar-all-pick') ?? []).length, total)
+  check('input bar: every row carries a send arrow', (findAllByClass(full, 'dsh-nudge-bar-all-send') ?? []).length, total)
+  writes.length = 0
+  findAllByClass(full, 'dsh-nudge-bar-all-pick')[0]?.props?.onClick?.({})
   check(
-    'input bar: the rest fold into a menu',
-    (findAllByClass(full, 'dsh-nudge-bar-menu-item') ?? []).length,
-    pinned.length - 4,
+    'input bar: a row writes its prompt on a new line',
+    writes[0],
+    '已有内容\n' + booted.runtime.getSnapshot().presets[0].text,
+  )
+  check(
+    'input bar: a row can send instead',
+    typeof findAllByClass(full, 'dsh-nudge-bar-all-send')[0]?.props?.onClick,
+    'function',
   )
 }
 
@@ -2850,6 +2935,69 @@ function countedFlowItem(key, text, counter) {
   const today = Object.keys(stats.days ?? {}).sort().at(-1)
   check('bar: the label counts one insert', stats.days?.[today]?.insert, 1)
   check('bar: the arrow counts one send', stats.days?.[today]?.send, 1)
+}
+
+{
+  // A draft that already holds a picture: the arrow sends one message with the
+  // text and the image, then clears both so a second send cannot repeat it.
+  const booted = await boot({})
+  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
+  await tick()
+  const preset = booted.runtime.getSnapshot().presets[0]
+  booted.runtime.setPresetPinned(preset.id, true)
+  let draft = '看图'
+  let attachments = ['img-1']
+  const removed = []
+  booted.runtime.attachComposer({
+    readDraft: () => draft,
+    setDraft: (value) => {
+      draft = value
+    },
+    readAttachments: () => attachments,
+    removeAttachment: (id) => {
+      removed.push(id)
+      attachments = attachments.filter((item) => item !== id)
+    },
+  })
+  const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
+  const tree = entry.Component()
+  findAllByClass(tree, 'dsh-nudge-bar-send')[0]?.props?.onClick?.()
+  await sleep(20)
+  const content = booted.calls.prompt[0]?.request?.content ?? []
+  check('bar: the picture rides with the text', content.map((part) => part.type).join(','), 'text,image')
+  check('bar: the text is still whole', content[0]?.text, `看图\n${preset.text}`)
+  check('bar: the picture is the draft attachment', content[1]?.data, 'data:img-1')
+  check('bar: the draft is cleared after sending', draft, '')
+  check('bar: the sent picture leaves the draft', removed.join(','), 'img-1')
+}
+
+{
+  // The shell cannot encode the picture yet: the text still goes, the picture
+  // stays in the draft, and nothing is reported as an error.
+  const booted = await boot({ attachmentsFail: true })
+  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
+  await tick()
+  const preset = booted.runtime.getSnapshot().presets[0]
+  booted.runtime.setPresetPinned(preset.id, true)
+  let draft = '只有文字'
+  const attachments = ['img-9']
+  const removed = []
+  booted.runtime.attachComposer({
+    readDraft: () => draft,
+    setDraft: (value) => {
+      draft = value
+    },
+    readAttachments: () => attachments,
+    removeAttachment: (id) => removed.push(id),
+  })
+  const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
+  const tree = entry.Component()
+  findAllByClass(tree, 'dsh-nudge-bar-send')[0]?.props?.onClick?.()
+  await sleep(20)
+  const content = booted.calls.prompt[0]?.request?.content ?? []
+  check('bar: an unready picture sends the text alone', content.map((part) => part.type).join(','), 'text')
+  check('bar: the unready picture is not removed', removed.length, 0)
+  check('bar: the unready picture stays in the draft', attachments.join(','), 'img-9')
 }
 
 {
