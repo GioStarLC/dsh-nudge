@@ -854,6 +854,7 @@ import { ChipRow, useChipRow } from './view-chips.js'
                 rowRef: chipRow.rowRef,
                 onWrite: (id) => runtime.chipInsert(id),
                 onSend: (id) => runtime.chipSend(id),
+                onToggleBar: (id, on) => runtime.setPresetBar(id, on),
                 onEdit: (id) => runtime.startNudgeEdit(id),
                 onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
                 onBeginDrag: (event, preset) => chipRow.begin(event, preset),

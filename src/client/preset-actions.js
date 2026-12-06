@@ -6,7 +6,7 @@
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
-import { DEFAULT_PRESET, IDLE_NUDGE_EDIT } from './constants.js'
+import { DEFAULT_PRESET, IDLE_NUDGE_EDIT, MAX_BAR_PROMPTS } from './constants.js'
 import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './presets.js'
 
     /**
@@ -16,7 +16,7 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
      * @returns every action the window and the settings section call.
      */
     function createPresetActions(deps) {
-      const { getState, setState, text, persistSetting, clearSetting } = deps
+      const { getState, setState, text, persistSetting, clearSetting, notify } = deps
 
       /** Store one preset list, keeping the selection on an enabled preset. */
       function commitPresets(next, preferredId) {
@@ -78,6 +78,29 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
           presetEditingId: getState().presetEditingId === id ? null : getState().presetEditingId,
           presetOpen: getState().presetOpen.filter((open) => open !== id),
         })
+        // A removed prompt leaves the composer row too.
+        const barOrder = (Array.isArray(getState().barOrder) ? getState().barOrder : []).filter((item) => item !== id)
+        persistSetting('barOrder', barOrder)
+        setState({ barOrder })
+        return true
+      }
+
+      /**
+       * Reorder the composer row alone. The rendered row is the pinned prompts
+       * in this order, so ids the order does not name yet are folded in first.
+       */
+      function moveBarBeside(id, anchorId, after) {
+        const barOrder = (Array.isArray(getState().barOrder) ? getState().barOrder : []).slice()
+        for (const preset of getState().presets) {
+          if (preset.pinned === true && barOrder.indexOf(preset.id) < 0) barOrder.push(preset.id)
+        }
+        const without = barOrder.filter((item) => item !== id)
+        const index = without.indexOf(anchorId)
+        if (index < 0) return false
+        without.splice(after === true ? index + 1 : index, 0, id)
+        const next = without.slice(0, MAX_BAR_PROMPTS)
+        persistSetting('barOrder', next)
+        setState({ barOrder: next })
         return true
       }
 
@@ -101,16 +124,43 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
        * Pin or unpin one preset on the composer's own left row. Disabled
        * presets can stay pinned in the record but never render there.
        */
+      function setPresetBar(id, on) {
+        const current = presetOf(getState().presets, id)
+        if (current === undefined) return { ok: false }
+        const want = on === true
+        const order = (Array.isArray(getState().barOrder) ? getState().barOrder : []).filter((item) => item !== id)
+        if ((current.pinned === true) === want) {
+          // Already in place: only a missing order entry needs recording.
+          if (want && order.indexOf(id) < 0 && (getState().barOrder ?? []).includes(id) === false) {
+            order.push(id)
+            persistSetting('barOrder', order)
+            setState({ barOrder: order })
+          }
+          return { ok: true }
+        }
+        if (want) {
+          const others = getState().presets.filter((item) => item.pinned === true && item.id !== id).length
+          if (others >= MAX_BAR_PROMPTS) {
+            if (typeof notify === 'function') notify(text('barFull'))
+            return { ok: false, error: text('barFull') }
+          }
+          order.push(id)
+        }
+        commitPresets(
+          getState().presets.map((preset) => (preset.id === id ? { ...preset, pinned: want } : preset)),
+          getState().presetId,
+        )
+        persistSetting('barOrder', order)
+        setState({ barOrder: order })
+        return { ok: true }
+      }
+
+      /** The settings page's switch: false when the prompt already sits there. */
       function setPresetPinned(id, value) {
         const current = presetOf(getState().presets, id)
         if (current === undefined) return false
-        const pinned = value === true
-        if ((current.pinned === true) === pinned) return false
-        commitPresets(
-          getState().presets.map((preset) => (preset.id === id ? { ...preset, pinned } : preset)),
-          getState().presetId,
-        )
-        return true
+        if ((current.pinned === true) === (value === true)) return false
+        return setPresetBar(id, value === true).ok === true
       }
 
       /** Flip one preset between enabled and disabled. */
@@ -396,8 +446,9 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
       /** Restore the built-in presets (and forget the settings storage). */
       function resetPresets() {
         clearSetting('presets')
+        clearSetting('barOrder')
         commitPresets(builtinPresets(getState().lang), DEFAULT_PRESET)
-        setState({ presetOpen: [], presetEditingId: null })
+        setState({ presetOpen: [], presetEditingId: null, barOrder: [] })
       }
 
       return {
@@ -407,6 +458,8 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
         removePreset,
         setPresetEnabled,
         setPresetPinned,
+        setPresetBar,
+        moveBarBeside,
         togglePresetEnabled,
         movePreset,
         movePresetTo,

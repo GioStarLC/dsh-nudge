@@ -5017,5 +5017,83 @@ function statefulSection(Component) {
   )
 }
 
+// --- the composer row: its own order, its own badges --------------------
+
+{
+  const booted = await boot({})
+  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话', retainedBy: { mainView: 1 } } } })
+  await tick()
+  const presets = booted.runtime.getSnapshot().presets
+  const [first, second, third] = presets
+
+  // A pin from the panel appends to the row's own order.
+  check('bar pin: the first pin lands', booted.runtime.setPresetBar(first.id, true).ok, true)
+  check('bar pin: the row order takes it', booted.runtime.getSnapshot().barOrder.join('|'), first.id)
+  check('bar pin: the prompt is marked', booted.runtime.getSnapshot().presets.find((item) => item.id === first.id)?.pinned, true)
+  booted.runtime.setPresetBar(second.id, true)
+  check('bar pin: the second pin appends', booted.runtime.getSnapshot().barOrder.join('|'), [first.id, second.id].join('|'))
+
+  // The order is the row's alone: dragging it never moves the prompt list.
+  booted.runtime.moveBarBeside(second.id, first.id, false)
+  check('bar order: the drag reorders the row', booted.runtime.getSnapshot().barOrder.join('|'), [second.id, first.id].join('|'))
+  check('bar order: the prompt list keeps its own order', booted.runtime.getSnapshot().presets.map((item) => item.id).slice(0, 2).join('|'), [first.id, second.id].join('|'))
+  check(
+    'bar order: the old drag still moves the prompt list',
+    (() => {
+      const before = booted.runtime.getSnapshot().presets.map((item) => item.id).join('|')
+      booted.runtime.movePresetBeside(second.id, first.id, false)
+      const after = booted.runtime.getSnapshot().presets.map((item) => item.id).join('|')
+      booted.runtime.movePresetBeside(second.id, first.id, true)
+      return before !== after
+    })(),
+    true,
+  )
+
+  // Four is the row; the fifth is refused with the notice.
+  booted.runtime.setPresetBar(third.id, true)
+  const fourth = presets[3] ?? booted.runtime.addPreset('第四条', '第四条内容')
+  const fourthId = typeof fourth === 'string' ? fourth : fourth.id
+  booted.runtime.setPresetBar(fourthId, true)
+  const extra = booted.runtime.addPreset('第五条', '第五条内容')
+  const refused = booted.runtime.setPresetBar(extra.id, true)
+  check('bar pin: the fifth is refused', refused.ok, false)
+  check('bar pin: the refusal says why', refused.error, '输入框下面最多放 4 条快捷输入。')
+  check('bar pin: the refused prompt stays off the row', booted.runtime.getSnapshot().barOrder.length, 4)
+
+  // Taking one off the row keeps the prompt in the panel.
+  booted.runtime.setPresetBar(second.id, false)
+  check('bar pin: an unpin leaves the order', booted.runtime.getSnapshot().barOrder.join('|'), [first.id, third.id, fourthId].join('|'))
+  check('bar pin: the prompt itself stays', booted.runtime.getSnapshot().presets.some((item) => item.id === second.id), true)
+
+  // The settings switch writes the same order.
+  booted.runtime.setPresetPinned(second.id, true)
+  check('bar pin: the settings switch appends too', booted.runtime.getSnapshot().barOrder.join('|'), [first.id, third.id, fourthId, second.id].join('|'))
+
+  // Removing a prompt drops it from the row order as well.
+  booted.runtime.removePreset(third.id)
+  check('bar pin: a removed prompt leaves the order', booted.runtime.getSnapshot().barOrder.join('|'), [first.id, fourthId, second.id].join('|'))
+}
+
+{
+  // The badges ride the edit handles: + adds, − takes off; the row row shows − only.
+  const booted = await boot({})
+  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话', retainedBy: { mainView: 1 } } } })
+  await tick()
+  const presets = booted.runtime.getSnapshot().presets
+  booted.runtime.setPresetBar(presets[0].id, true)
+  const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
+  booted.runtime.setNudgeEditing(true)
+  const tree = entry.Component()
+  const badges = findAllByClass(tree, 'dsh-nudge-chip-badge')
+  check('bar badge: the panel carries one badge per chip', badges.length, presets.length)
+  check('bar badge: the pinned chip offers the take-off mark', badges[0]?.children?.[0], '−')
+  check('bar badge: the unpinned chip offers the add mark', badges[1]?.children?.[0], '＋')
+  const rowBadges = findAllByClass(tree, 'dsh-nudge-bar-badge')
+  check('bar badge: the row carries one per pinned chip', rowBadges.length, 1)
+  booted.runtime.setPresetBar(presets[0].id, false)
+  check('bar badge: the row badge takes the chip off', (findAllByClass(entry.Component(), 'dsh-nudge-bar-badge') ?? []).length, 0)
+  booted.runtime.setNudgeEditing(false)
+}
+
 console.log(failures === 0 ? '\nclient checks: all passed' : `\nclient checks: ${failures} failure(s)`)
 process.exit(failures === 0 ? 0 : 1)

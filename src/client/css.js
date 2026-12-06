@@ -89,6 +89,13 @@ import { clamp } from './geometry.js'
 .dsh-nudge-chip-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dn-accent-soft);pointer-events:none;transition:width .12s ease}
 .dsh-nudge-chip-pill[data-charging='1'] .dsh-nudge-chip-fill,.dsh-nudge-bar-item[data-charging='1'] .dsh-nudge-chip-fill{animation:dsh-nudge-charge ${CHIP_HOLD_MS}ms linear forwards}
 @keyframes dsh-nudge-charge{to{width:100%}}
+/* The edit chip's pin badge sits on the chip's corner, not in its drag. */
+.dsh-nudge-chip-badge{position:absolute;top:-6px;right:-6px;z-index:3;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;padding:0;border:1px solid var(--dn-accent-line);border-radius:50%;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dn-accent);font:inherit;font-size:11px;line-height:1;cursor:pointer}
+.dsh-nudge-chip-badge:hover{background:var(--dn-accent-soft)}
+.dsh-nudge-chip-badge.on{background:var(--dn-accent);border-color:var(--dn-accent);color:#fff}
+.dsh-nudge-chip-badge:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:1px}
+/* An editing chip shows its badge outside its own box. */
+.dsh-nudge-chip.dsh-nudge-chip-drag{overflow:visible}
 @media (prefers-reduced-motion:reduce){.dsh-nudge-chip-fill{transition:none}}
 .dsh-nudge-quick-add{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
 .dsh-nudge-quick-add-field{display:flex;flex-direction:column;gap:4px}

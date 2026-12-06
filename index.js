@@ -57,7 +57,7 @@ const BODY_LIMIT_BYTES = 256 * 1024
  * the other way round) fails `scripts/check-host.mjs`.
  */
 const ANSWER_COLOR_IDS = ['rose', 'plum', 'indigo', 'azure', 'teal', 'jade']
-export const STORE_KEYS = ['ui', 'delivery', 'turbo', 'quick', 'autoPaste', 'frame', 'answerColor', 'preset', 'presets', 'tips', 'notes', 'stats']
+export const STORE_KEYS = ['ui', 'delivery', 'turbo', 'quick', 'autoPaste', 'frame', 'answerColor', 'preset', 'presets', 'barOrder', 'tips', 'notes', 'stats']
 
 /** Cap on the idle lines a record may carry, in entries. */
 const MAX_STORE_TIPS = 50
@@ -68,6 +68,9 @@ const MAX_STORE_DAYS = 60
 /** Cap on the per-preset counts one day may carry, and on an id's length. */
 const MAX_STORE_PRESETS = 20
 const MAX_STORE_PRESET_ID = 80
+
+/** Cap on the composer row's order, in entries; the client row holds four. */
+const MAX_STORE_BAR_ORDER = 4
 
 /** The counters the browser half records; anything else is dropped. */
 const STAT_FIELDS = ['send', 'insert', 'annotation']
@@ -167,6 +170,16 @@ function pickStore(value) {
   }
   if (typeof source.preset === 'string' && source.preset !== '') store.preset = source.preset
   if (Array.isArray(source.presets)) store.presets = source.presets
+  // The composer row's own order: ids only, no duplicates, capped at the row.
+  if (Array.isArray(source.barOrder)) {
+    const order = []
+    for (const id of source.barOrder) {
+      if (typeof id !== 'string' || id === '' || order.includes(id)) continue
+      order.push(id)
+      if (order.length >= MAX_STORE_BAR_ORDER) break
+    }
+    store.barOrder = order
+  }
   if (Array.isArray(source.tips)) {
     const tips = source.tips
       .filter((line) => typeof line === 'string' && line.trim() !== '')

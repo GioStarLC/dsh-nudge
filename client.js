@@ -167,6 +167,8 @@ const h = React.createElement;
     const CHIP_SETTLE_MS = 130;
     /** How long a press on a chip must hold before it sends instead of writing. */
     const CHIP_HOLD_MS = 420;
+    /** How many prompts the composer row holds; the panel keeps the rest. */
+    const MAX_BAR_PROMPTS = 4;
     const NOTES_KEY = 'dsh-nudge:notes';
     /** Flow item attribute the shell uses for stable transcript anchors. */
     const ANCHOR_SELECTOR = '[data-chat-anchor-key]';
@@ -207,6 +209,8 @@ const h = React.createElement;
     const DIAG_SAMPLES = 5;
     const PRESET_KEY = 'dsh-nudge:preset';
     const PRESETS_KEY = 'dsh-nudge:presets';
+    /** The composer row keeps its own order, apart from the prompt list. */
+    const BAR_ORDER_KEY = 'dsh-nudge:barOrder';
     /**
      * Loopback route the Host half serves its durable settings record on. It
      * exists because `localStorage` is scoped to one origin and the web GUI
@@ -575,6 +579,13 @@ const h = React.createElement;
 .dsh-nudge-chip-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dn-accent-soft);pointer-events:none;transition:width .12s ease}
 .dsh-nudge-chip-pill[data-charging='1'] .dsh-nudge-chip-fill,.dsh-nudge-bar-item[data-charging='1'] .dsh-nudge-chip-fill{animation:dsh-nudge-charge ${CHIP_HOLD_MS}ms linear forwards}
 @keyframes dsh-nudge-charge{to{width:100%}}
+/* The edit chip's pin badge sits on the chip's corner, not in its drag. */
+.dsh-nudge-chip-badge{position:absolute;top:-6px;right:-6px;z-index:3;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;padding:0;border:1px solid var(--dn-accent-line);border-radius:50%;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dn-accent);font:inherit;font-size:11px;line-height:1;cursor:pointer}
+.dsh-nudge-chip-badge:hover{background:var(--dn-accent-soft)}
+.dsh-nudge-chip-badge.on{background:var(--dn-accent);border-color:var(--dn-accent);color:#fff}
+.dsh-nudge-chip-badge:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:1px}
+/* An editing chip shows its badge outside its own box. */
+.dsh-nudge-chip.dsh-nudge-chip-drag{overflow:visible}
 @media (prefers-reduced-motion:reduce){.dsh-nudge-chip-fill{transition:none}}
 .dsh-nudge-quick-add{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
 .dsh-nudge-quick-add-field{display:flex;flex-direction:column;gap:4px}
@@ -1633,7 +1644,39 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
        * @param {boolean} editing - whether the row is in its drag/edit mode.
        * @returns {any} the row ref, the caret style and the four handlers.
        */
-      function useChipRow(runtime, presets, editing, from = 'window') {
+      /**
+       * The pin badge on an editing chip's corner: adds the prompt to the
+       * composer row, or takes it off. It sits on the chip without joining the
+       * drag, so a press on it is never a reorder.
+       */
+      function chipBarBadge(preset, t, props) {
+        const on = preset.pinned === true;
+        return h(
+          'button',
+          {
+            key: 'bar-badge',
+            type: 'button',
+            className: `dsh-nudge-chip-badge${on ? ' on' : ''}`,
+            title: on ? t('removeFromBar') : t('addToBar'),
+            'aria-label': `${on ? t('removeFromBar') : t('addToBar')}：${preset.label}`,
+            'aria-pressed': on ? 'true' : 'false',
+            onMouseDown: keepFocus,
+            onPointerDown: (event) => {
+              if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+            },
+            onKeyDown: (event) => {
+              if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+            },
+            onClick: (event) => {
+              if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+              if (typeof props.onToggleBar === 'function') props.onToggleBar(preset.id, !on);
+            },
+          },
+          on ? '−' : '＋',
+        )
+      }
+
+      function useChipRow(runtime, presets, editing, from = 'window', moveBeside = null) {
         const rowRef = React.useRef(null);
         const dragRef = React.useRef(null);
         const flipRef = React.useRef(null);
@@ -1810,7 +1853,11 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
           settleRef.current = { node, left, top };
           if (node !== undefined && node !== null) node.style.transform = '';
           const anchor = target < rest.length ? rest[target] : rest[rest.length - 1];
-          if (runtime.movePresetBeside(drag.id, anchor.id, target >= rest.length) !== true) {
+          const move =
+            moveBeside === null
+              ? runtime.movePresetBeside(drag.id, anchor.id, target >= rest.length)
+              : moveBeside(drag.id, anchor.id, target >= rest.length);
+          if (move !== true) {
             flipRef.current = null;
             settleRef.current = null;
           }
@@ -1832,10 +1879,11 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
             ...props.presets.map((preset) =>
               props.editing
                 ? h(
-                    'button',
+                    'span',
                     {
                       key: preset.id,
-                      type: 'button',
+                      role: 'button',
+                      tabIndex: 0,
                       'data-preset-id': preset.id,
                       // The pill class keeps the box identical to the resting
                       // chip: the row must not rewrap when edit mode opens.
@@ -1870,6 +1918,7 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
                     },
                     h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
                     h('span', { key: 'label', className: 'dsh-nudge-chip-label' }, preset.label),
+                    typeof props.onToggleBar === 'function' ? chipBarBadge(preset, t, props) : null,
                   )
                 : chipPill(preset, props.activeId === preset.id, t, props),
             ),
@@ -1948,8 +1997,6 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
 
-    /** How many pinned prompts the row shows before the rest live in the panel. */
-    const MAX_BAR_PROMPTS = 4;
 
     /**
      * Style for the row. It rides the entry itself: the row lives in the
@@ -1957,11 +2004,17 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
      * brings the window's chip sheet with it.
      */
     const INPUT_BAR_CSS = `
-.dsh-nudge-input-bar{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.dsh-nudge-input-bar{position:relative;display:inline-flex;align-items:center;gap:8px;min-width:0}
 /* One pill per pinned prompt: a click writes it into the box, a hold sends. */
 .dsh-nudge-bar-item{box-sizing:content-box;position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:0;max-width:14em;height:24px;padding:0 12px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;overflow:hidden;-webkit-appearance:none;appearance:none;font:inherit;cursor:pointer;transition:border-color 110ms ease}
 .dsh-nudge-bar-item:hover,.dsh-nudge-bar-item:focus-within{border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38))}
 .dsh-nudge-bar-item:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+/* Edit mode on the row: the pills drag, and each carries its remove badge. */
+.dsh-nudge-input-bar-editing .dsh-nudge-bar-item{cursor:grab;touch-action:none;user-select:none;overflow:visible}
+.dsh-nudge-bar-item.dragging{cursor:grabbing;z-index:3;border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 8px 18px -8px rgba(15,23,42,.5)}
+.dsh-nudge-bar-badge{position:absolute;top:-6px;right:-6px;z-index:3;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;padding:0;border:1px solid var(--dsw-alias-brand-primary,#5686fe);border-radius:50%;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-brand-primary,#5686fe);font:inherit;font-size:11px;line-height:1;cursor:pointer}
+.dsh-nudge-bar-badge:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#5686fe) 14%,transparent)}
+.dsh-nudge-bar-badge:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:1px}
 /* The panel is wider than the rows that feed it, so its names show in full
    and only an unusually long one still ellipsizes. */
 .dsh-nudge-bar-all-menu .dsh-nudge-chip-pill .dsh-nudge-chip-label{max-width:12em}
@@ -2076,8 +2129,21 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
             /* unfocusable */
           }
         }, [state.nudgeEditId]);
+        // The row keeps its own order: the pinned prompts as that order names
+        // them, then any pinned id it has not caught up with yet.
+        const barOrder = Array.isArray(state.barOrder) ? state.barOrder : [];
         const pinned = presets.filter((preset) => preset.pinned === true);
-        const shown = pinned.slice(0, MAX_BAR_PROMPTS);
+        const ordered = [];
+        for (const id of barOrder) {
+          const hit = pinned.find((item) => item.id === id);
+          if (hit !== undefined && ordered.indexOf(hit) < 0) ordered.push(hit);
+        }
+        for (const preset of pinned) {
+          if (ordered.indexOf(preset) < 0) ordered.push(preset);
+        }
+        const shown = ordered.slice(0, MAX_BAR_PROMPTS);
+        /** The row own drag controller: it commits to the row order only. */
+        const barRow = useChipRow(runtime, shown, editing, 'row', runtime.moveBarBeside);
         // The panel's search: label and body, case-insensitive. An empty query
         // keeps the whole list, so the panel looks as it always did.
         const query = typeof state.presetQuery === 'string' ? state.presetQuery : '';
@@ -2146,16 +2212,66 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
         if (presets.length === 0) {
           return h(
             'div',
-            { className: 'dsh-nudge-input-bar' },
+            {
+              ref: barRow.rowRef,
+              className: `dsh-nudge-input-bar${editing ? ' dsh-nudge-input-bar-editing' : ''}`,
+            },
             h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
             fork,
           )
         }
         // One pill per prompt: a click writes it into the draft, a hold sends.
-        // The row used to split every pill into two hit areas, and the wrong
-        // side sent work the user meant only to stage.
-        const chip = (preset) =>
-          h(
+        // In edit mode the pill turns into a drag handle and carries the
+        // badge that takes it off the row.
+        const chip = (preset) => {
+          if (editing === true) {
+            return h(
+              'span',
+              {
+                key: preset.id,
+                role: 'button',
+                tabIndex: 0,
+                'data-preset-id': preset.id,
+                className: 'dsh-nudge-bar-item',
+                title: `${preset.label}\n${preset.text}`,
+                onPointerDown: (event) => barRow.begin(event, preset),
+                onPointerMove: barRow.move,
+                onPointerUp: (event) => barRow.end(event, false),
+                onPointerCancel: (event) => barRow.end(event, false),
+                // The keyboard reorders the row the same way the window does.
+                onKeyDown: (event) => {
+                  if (event?.key !== 'ArrowLeft' && event?.key !== 'ArrowRight') return
+                  event.preventDefault();
+                  const live = shown.map((item) => item.id);
+                  const at = live.indexOf(preset.id);
+                  const to = at + (event.key === 'ArrowRight' ? 1 : -1);
+                  if (at < 0 || to < 0 || to >= live.length) return
+                  runtime.moveBarBeside(preset.id, live[to], event.key === 'ArrowRight');
+                },
+              },
+              h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
+              h('span', { key: 'label', className: 'dsh-nudge-bar-chip' }, preset.label),
+              h(
+                'button',
+                {
+                  key: 'badge',
+                  type: 'button',
+                  className: 'dsh-nudge-bar-badge',
+                  title: runtime.text('removeFromBar'),
+                  'aria-label': `${runtime.text('removeFromBar')}：${preset.label}`,
+                  onMouseDown: keepFocus,
+                  onPointerDown: (event) => event?.stopPropagation?.(),
+                  onKeyDown: (event) => event?.stopPropagation?.(),
+                  onClick: (event) => {
+                    event?.stopPropagation?.();
+                    runtime.setPresetBar(preset.id, false);
+                  },
+                },
+                '−',
+              ),
+            )
+          }
+          return h(
             'button',
             {
               key: preset.id,
@@ -2169,7 +2285,8 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
             },
             h('span', { key: 'fill', className: 'dsh-nudge-chip-fill', 'aria-hidden': 'true' }),
             h('span', { key: 'label', className: 'dsh-nudge-bar-chip' }, preset.label),
-          );
+          )
+        };
         // Escape hands the focus back, so the panel closes with it; a form's
         // own Escape cancels the form first and never reaches this.
         const leave = (event) => {
@@ -2198,9 +2315,20 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
           editing || (state.nudgeFormFrom === 'bar' && (state.nudgeDraftOpen === true || state.nudgeEditId !== null));
         return h(
           'div',
-          { className: 'dsh-nudge-input-bar' },
+          {
+            ref: barRow.rowRef,
+            className: `dsh-nudge-input-bar${editing ? ' dsh-nudge-input-bar-editing' : ''}`,
+          },
           h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
           ...shown.map(chip),
+          barRow.caretStyle === null
+            ? null
+            : h('span', {
+                key: 'bar-caret',
+                className: 'dsh-nudge-chip-caret',
+                style: barRow.caretStyle,
+                'aria-hidden': 'true',
+              }),
           h(
             'span',
             {
@@ -2258,6 +2386,7 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
                 rowRef: panel.rowRef,
                 onWrite: pickAndClose((id) => runtime.chipInsert(id)),
                 onSend: pickAndClose((id) => runtime.chipSend(id)),
+                onToggleBar: (id, on) => runtime.setPresetBar(id, on),
                 onEdit: (id) => runtime.startNudgeEdit(id, 'bar'),
                 onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
                 onBeginDrag: (event, preset) => panel.begin(event, preset),
@@ -2439,6 +2568,9 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
       presetSearchPlaceholder: '搜索快捷输入',
       presetSearchEmpty: '没有匹配的快捷输入',
       chipPressHint: '点一下写进输入框，按住发送',
+      addToBar: '钉到输入框下面',
+      removeFromBar: '从输入框下面移除',
+      barFull: '输入框下面最多放 4 条快捷输入。',
       forkDraft: '分叉会话',
       forkDraftHint: '分叉当前会话，把输入框里的内容发到新会话',
       forkDraftDisabled: '输入框里有内容才能分叉会话',
@@ -2626,6 +2758,9 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
       presetSearchPlaceholder: 'Search quick inputs',
       presetSearchEmpty: 'No quick input matches',
       chipPressHint: 'Click to write it into the box; hold to send',
+      addToBar: 'Put it on the input row',
+      removeFromBar: 'Take it off the input row',
+      barFull: 'The input row holds four quick inputs at most.',
       forkDraft: 'Branch session',
       forkDraftHint: 'Branch this session and send the draft there',
       forkDraftDisabled: 'Type something first; the branch carries the draft',
@@ -3768,6 +3903,20 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
         fromWire: (value) => Array.isArray(value) && writeJson(PRESETS_KEY, value),
       },
       {
+        name: 'barOrder',
+        field: 'barOrder',
+        key: BAR_ORDER_KEY,
+        // The composer row's order is its own: pinning appends an id, a drag
+        // rewrites this list, and the prompt list never moves with it.
+        decode: () => readBarOrder(),
+        encode: (list) => (Array.isArray(list) && list.length > 0 ? JSON.stringify(list) : undefined),
+        toWire: () => {
+          const stored = readJson(BAR_ORDER_KEY);
+          return Array.isArray(stored) ? stored : undefined
+        },
+        fromWire: (value) => Array.isArray(value) && writeJson(BAR_ORDER_KEY, value),
+      },
+      {
         name: 'tips',
         field: 'tips',
         key: TIPS_KEY,
@@ -4051,6 +4200,22 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
      * normalized and rewritten once, so an update never silently drops the
      * prompts a user authored in an older build.
      */
+    /**
+     * The composer row's own order: strings only, no duplicates, capped at the
+     * row's capacity. Unknown ids are kept — the prompt list may gain them back.
+     */
+    function readBarOrder() {
+      const stored = readJson(BAR_ORDER_KEY);
+      if (!Array.isArray(stored)) return []
+      const order = [];
+      for (const item of stored) {
+        if (typeof item !== 'string' || item === '' || order.includes(item)) continue
+        order.push(item);
+        if (order.length >= MAX_BAR_PROMPTS) break
+      }
+      return order
+    }
+
     function readPresets(lang) {
       const stored = readJson(PRESETS_KEY);
       const raw = presetListOf(stored);
@@ -6521,7 +6686,7 @@ function createDelivery({ ctx, getState, setState, text }) {
      * @returns every action the window and the settings section call.
      */
     function createPresetActions(deps) {
-      const { getState, setState, text, persistSetting, clearSetting } = deps;
+      const { getState, setState, text, persistSetting, clearSetting, notify } = deps;
 
       /** Store one preset list, keeping the selection on an enabled preset. */
       function commitPresets(next, preferredId) {
@@ -6583,6 +6748,29 @@ function createDelivery({ ctx, getState, setState, text }) {
           presetEditingId: getState().presetEditingId === id ? null : getState().presetEditingId,
           presetOpen: getState().presetOpen.filter((open) => open !== id),
         });
+        // A removed prompt leaves the composer row too.
+        const barOrder = (Array.isArray(getState().barOrder) ? getState().barOrder : []).filter((item) => item !== id);
+        persistSetting('barOrder', barOrder);
+        setState({ barOrder });
+        return true
+      }
+
+      /**
+       * Reorder the composer row alone. The rendered row is the pinned prompts
+       * in this order, so ids the order does not name yet are folded in first.
+       */
+      function moveBarBeside(id, anchorId, after) {
+        const barOrder = (Array.isArray(getState().barOrder) ? getState().barOrder : []).slice();
+        for (const preset of getState().presets) {
+          if (preset.pinned === true && barOrder.indexOf(preset.id) < 0) barOrder.push(preset.id);
+        }
+        const without = barOrder.filter((item) => item !== id);
+        const index = without.indexOf(anchorId);
+        if (index < 0) return false
+        without.splice(after === true ? index + 1 : index, 0, id);
+        const next = without.slice(0, MAX_BAR_PROMPTS);
+        persistSetting('barOrder', next);
+        setState({ barOrder: next });
         return true
       }
 
@@ -6606,16 +6794,43 @@ function createDelivery({ ctx, getState, setState, text }) {
        * Pin or unpin one preset on the composer's own left row. Disabled
        * presets can stay pinned in the record but never render there.
        */
+      function setPresetBar(id, on) {
+        const current = presetOf(getState().presets, id);
+        if (current === undefined) return { ok: false }
+        const want = on === true;
+        const order = (Array.isArray(getState().barOrder) ? getState().barOrder : []).filter((item) => item !== id);
+        if ((current.pinned === true) === want) {
+          // Already in place: only a missing order entry needs recording.
+          if (want && order.indexOf(id) < 0 && (getState().barOrder ?? []).includes(id) === false) {
+            order.push(id);
+            persistSetting('barOrder', order);
+            setState({ barOrder: order });
+          }
+          return { ok: true }
+        }
+        if (want) {
+          const others = getState().presets.filter((item) => item.pinned === true && item.id !== id).length;
+          if (others >= MAX_BAR_PROMPTS) {
+            if (typeof notify === 'function') notify(text('barFull'));
+            return { ok: false, error: text('barFull') }
+          }
+          order.push(id);
+        }
+        commitPresets(
+          getState().presets.map((preset) => (preset.id === id ? { ...preset, pinned: want } : preset)),
+          getState().presetId,
+        );
+        persistSetting('barOrder', order);
+        setState({ barOrder: order });
+        return { ok: true }
+      }
+
+      /** The settings page's switch: false when the prompt already sits there. */
       function setPresetPinned(id, value) {
         const current = presetOf(getState().presets, id);
         if (current === undefined) return false
-        const pinned = value === true;
-        if ((current.pinned === true) === pinned) return false
-        commitPresets(
-          getState().presets.map((preset) => (preset.id === id ? { ...preset, pinned } : preset)),
-          getState().presetId,
-        );
-        return true
+        if ((current.pinned === true) === (value === true)) return false
+        return setPresetBar(id, value === true).ok === true
       }
 
       /** Flip one preset between enabled and disabled. */
@@ -6901,8 +7116,9 @@ function createDelivery({ ctx, getState, setState, text }) {
       /** Restore the built-in presets (and forget the settings storage). */
       function resetPresets() {
         clearSetting('presets');
+        clearSetting('barOrder');
         commitPresets(builtinPresets(getState().lang), DEFAULT_PRESET);
-        setState({ presetOpen: [], presetEditingId: null });
+        setState({ presetOpen: [], presetEditingId: null, barOrder: [] });
       }
 
       return {
@@ -6912,6 +7128,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         removePreset,
         setPresetEnabled,
         setPresetPinned,
+        setPresetBar,
+        moveBarBeside,
         togglePresetEnabled,
         movePreset,
         movePresetTo,
@@ -8036,6 +8254,8 @@ function createDelivery({ ctx, getState, setState, text }) {
          * counters and the collected notes — arrives from the settings table by
          * field name, so the launch state cannot miss a row.
          */
+        /** The composer row's own order; the prompts keep theirs. */
+        barOrder: [],
         ...savedSettings,
         /** Ids whose body is expanded in the settings list. */
         presetOpen: [],
@@ -8453,6 +8673,7 @@ function createDelivery({ ctx, getState, setState, text }) {
         text,
         persistSetting,
         clearSetting,
+        notify,
       });
       const {
         commitPresets,
@@ -8461,6 +8682,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         removePreset,
         setPresetEnabled,
         setPresetPinned,
+        setPresetBar,
+        moveBarBeside,
         togglePresetEnabled,
         movePreset,
         movePresetTo,
@@ -8684,6 +8907,10 @@ function createDelivery({ ctx, getState, setState, text }) {
         togglePresetEnabled,
         /** Pin / unpin one prompt on the composer's own row. */
         setPresetPinned,
+        /** The row's + / − badge: pin with a full-row report. */
+        setPresetBar,
+        /** Reorder the composer row alone; the prompt list keeps its order. */
+        moveBarBeside,
         /** In-window "new prompt" form (title + body). */
         startNudgeDraft,
         cancelNudgeDraft,
@@ -10945,6 +11172,7 @@ function createDelivery({ ctx, getState, setState, text }) {
                 rowRef: chipRow.rowRef,
                 onWrite: (id) => runtime.chipInsert(id),
                 onSend: (id) => runtime.chipSend(id),
+                onToggleBar: (id, on) => runtime.setPresetBar(id, on),
                 onEdit: (id) => runtime.startNudgeEdit(id),
                 onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
                 onBeginDrag: (event, preset) => chipRow.begin(event, preset),

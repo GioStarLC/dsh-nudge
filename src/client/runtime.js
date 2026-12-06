@@ -78,6 +78,8 @@ import { readJson } from './storage.js'
          * counters and the collected notes — arrives from the settings table by
          * field name, so the launch state cannot miss a row.
          */
+        /** The composer row's own order; the prompts keep theirs. */
+        barOrder: [],
         ...savedSettings,
         /** Ids whose body is expanded in the settings list. */
         presetOpen: [],
@@ -495,6 +497,7 @@ import { readJson } from './storage.js'
         text,
         persistSetting,
         clearSetting,
+        notify,
       })
       const {
         commitPresets,
@@ -503,6 +506,8 @@ import { readJson } from './storage.js'
         removePreset,
         setPresetEnabled,
         setPresetPinned,
+        setPresetBar,
+        moveBarBeside,
         togglePresetEnabled,
         movePreset,
         movePresetTo,
@@ -726,6 +731,10 @@ import { readJson } from './storage.js'
         togglePresetEnabled,
         /** Pin / unpin one prompt on the composer's own row. */
         setPresetPinned,
+        /** The row's + / − badge: pin with a full-row report. */
+        setPresetBar,
+        /** Reorder the composer row alone; the prompt list keeps its order. */
+        moveBarBeside,
         /** In-window "new prompt" form (title + body). */
         startNudgeDraft,
         cancelNudgeDraft,

@@ -246,6 +246,19 @@ const SCENES = {
       return { view: 'conversation.input.left', width: 420, height: 96 }
     },
   },
+  // Edit mode across both places: the panel's handles carry + / −, and the
+  // composer row turns into draggable pills with a remove badge.
+  'input-bar-panel-edit': {
+    bg: '#f3f4f6',
+    padTop: 420,
+    drive: async (b) => {
+      for (const id of ['brief', 'fast', 'four-line']) b.runtime.setPresetPinned(id, true)
+      b.runtime.addPreset('整理成四行汇报', '按四行汇报：Goal / Done / Next / Needs you。')
+      b.runtime.setNudgeEditing(true)
+      await tick()
+      return { view: 'conversation.input.left', width: 640, height: 560 }
+    },
+  },
   'annotation-popup': {
     bg: '#f6f7f9',
     drive: async (b) => {

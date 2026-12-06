@@ -161,6 +161,7 @@ const written = await call(
         frame: 2,
         preset: 'custom-1',
         presets: [{ id: 'custom-1', label: '我的口径', text: '写一份进展' }],
+        barOrder: ['brief', 'fast'],
         tips: ['第一句', '  ', '第二句'],
         notes: { s1: [{ id: 'n1', quote: '原文' }] },
         stats: {
@@ -181,6 +182,7 @@ check('write: ok', written.json?.ok, true)
 check('write: unknown key dropped', 'token' in (written.json?.store ?? {}), false)
 check('write: preset text kept', written.json?.store?.presets?.[0]?.text, '写一份进展')
 check('write: tips kept', written.json?.store?.tips?.length, 2)
+check('write: bar order kept', written.json?.store?.barOrder?.join(','), 'brief,fast')
 check('write: stats kept', written.json?.store?.stats?.days?.['2026-01-02']?.send, 2)
 check('write: stats unknown field dropped', 'bogus' in (written.json?.store?.stats?.days?.['2026-01-02'] ?? {}), false)
 check('write: stats malformed day dropped', 'not-a-day' in (written.json?.store?.stats?.days ?? {}), false)
@@ -204,6 +206,13 @@ check('read: notes round-trip', reloaded.json?.store?.notes?.s1?.[0]?.id, 'n1')
 check('read: stats round-trip', reloaded.json?.store?.stats?.days?.['2026-01-02']?.insert, 1)
 check('read: border width round-trips', reloaded.json?.store?.frame, 2)
 check('read: prompt counts round-trip', reloaded.json?.store?.stats?.days?.['2026-01-02']?.presets?.brief, 3)
+check('read: bar order round-trips', reloaded.json?.store?.barOrder?.join(','), 'brief,fast')
+
+// The row order is ids only, deduplicated, and no longer than the row.
+const oddOrder = await call(
+  makeReq({ method: 'POST', body: { store: { barOrder: ['a', 'a', 3, 'b', 'c', 'd', 'e'] } } }),
+)
+check('write: bar order drops non-ids and duplicates', oddOrder.json?.store?.barOrder?.join(','), 'a,b,c,d')
 
 // The border width is one of the four the browser half offers, nothing else.
 const noFrame = await call(makeReq({ method: 'POST', body: { store: { frame: 0 } } }))
@@ -243,6 +252,7 @@ const declared = {
   answerColor: 'teal',
   preset: 'custom-2',
   presets: [{ id: 'custom-2', label: '口径', text: '正文' }],
+  barOrder: ['custom-2'],
   tips: ['一句'],
   notes: { s1: [{ id: 'n1', quote: '原文' }] },
   stats: { days: { '2026-01-02': { send: 1 } } },

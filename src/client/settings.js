@@ -5,7 +5,7 @@
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
-import { ANSWER_COLOR_KEY, ANSWER_COLORS, AUTOPASTE_KEY, DEFAULT_ANSWER_COLOR, DEFAULT_FRAME, DELIVERY_KEY, FRAME_CHOICES, FRAME_KEY, NOTES_KEY, PRESETS_KEY, PRESET_KEY, QUICK_KEY, STATS_KEY, STORE_ROUTE, STORE_SYNC_MS, STORE_VERSION, TIPS_KEY, TURBO_KEY, UI_KEY } from './constants.js'
+import { ANSWER_COLOR_KEY, ANSWER_COLORS, AUTOPASTE_KEY, BAR_ORDER_KEY, DEFAULT_ANSWER_COLOR, DEFAULT_FRAME, DELIVERY_KEY, FRAME_CHOICES, FRAME_KEY, MAX_BAR_PROMPTS, NOTES_KEY, PRESETS_KEY, PRESET_KEY, QUICK_KEY, STATS_KEY, STORE_ROUTE, STORE_SYNC_MS, STORE_VERSION, TIPS_KEY, TURBO_KEY, UI_KEY } from './constants.js'
 import { notesOfSession, saveNotesOfSession } from './notes.js'
 import { builtinPresets, normalizePresetList, presetListOf, readPresetId } from './presets.js'
 import { readStats } from './stats.js'
@@ -125,6 +125,20 @@ import { readTips } from './tips.js'
         encode: (list) => JSON.stringify(list),
         toWire: () => readJson(PRESETS_KEY),
         fromWire: (value) => Array.isArray(value) && writeJson(PRESETS_KEY, value),
+      },
+      {
+        name: 'barOrder',
+        field: 'barOrder',
+        key: BAR_ORDER_KEY,
+        // The composer row's order is its own: pinning appends an id, a drag
+        // rewrites this list, and the prompt list never moves with it.
+        decode: () => readBarOrder(),
+        encode: (list) => (Array.isArray(list) && list.length > 0 ? JSON.stringify(list) : undefined),
+        toWire: () => {
+          const stored = readJson(BAR_ORDER_KEY)
+          return Array.isArray(stored) ? stored : undefined
+        },
+        fromWire: (value) => Array.isArray(value) && writeJson(BAR_ORDER_KEY, value),
       },
       {
         name: 'tips',
@@ -410,6 +424,22 @@ import { readTips } from './tips.js'
      * normalized and rewritten once, so an update never silently drops the
      * prompts a user authored in an older build.
      */
+    /**
+     * The composer row's own order: strings only, no duplicates, capped at the
+     * row's capacity. Unknown ids are kept — the prompt list may gain them back.
+     */
+    function readBarOrder() {
+      const stored = readJson(BAR_ORDER_KEY)
+      if (!Array.isArray(stored)) return []
+      const order = []
+      for (const item of stored) {
+        if (typeof item !== 'string' || item === '' || order.includes(item)) continue
+        order.push(item)
+        if (order.length >= MAX_BAR_PROMPTS) break
+      }
+      return order
+    }
+
     function readPresets(lang) {
       const stored = readJson(PRESETS_KEY)
       const raw = presetListOf(stored)
@@ -508,4 +538,4 @@ import { readTips } from './tips.js'
       return width === 3 ? 'frameThick' : 'frameNormal'
     }
 
-export { deliveryModeOf, switchSetting, SETTINGS, settingRow, readSettings, persistSetting, clearSetting, settingsSnapshot, hasStoredSettings, applySettingsStore, mirrorReady, mirrorDirty, mirrorAdopting, mirrorTimer, noteSettingsWrite, armSettingsMirror, markSettingsRead, adoptFromHost, markSettingsDirty, markSettingsSynced, cancelSettingsMirror, commitSettingsToHost, flushSettingsMirror, loadStoreFromHost, isDelivery, readDeliveryOverride, readTurbo, readQuick, readAutoPaste, isFrameWidth, readFrame, frameLabelKey, isAnswerColor, readAnswerColor, answerColorLabelKey, readPresets }
+export { deliveryModeOf, switchSetting, SETTINGS, settingRow, readSettings, persistSetting, clearSetting, settingsSnapshot, hasStoredSettings, applySettingsStore, mirrorReady, mirrorDirty, mirrorAdopting, mirrorTimer, noteSettingsWrite, armSettingsMirror, markSettingsRead, adoptFromHost, markSettingsDirty, markSettingsSynced, cancelSettingsMirror, commitSettingsToHost, flushSettingsMirror, loadStoreFromHost, isDelivery, readDeliveryOverride, readTurbo, readQuick, readAutoPaste, isFrameWidth, readFrame, frameLabelKey, isAnswerColor, readAnswerColor, answerColorLabelKey, readPresets, readBarOrder }

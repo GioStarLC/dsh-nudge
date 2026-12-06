@@ -283,7 +283,39 @@ import { keepFocus } from './view-parts.js'
        * @param {boolean} editing - whether the row is in its drag/edit mode.
        * @returns {any} the row ref, the caret style and the four handlers.
        */
-      function useChipRow(runtime, presets, editing, from = 'window') {
+      /**
+       * The pin badge on an editing chip's corner: adds the prompt to the
+       * composer row, or takes it off. It sits on the chip without joining the
+       * drag, so a press on it is never a reorder.
+       */
+      function chipBarBadge(preset, t, props) {
+        const on = preset.pinned === true
+        return h(
+          'button',
+          {
+            key: 'bar-badge',
+            type: 'button',
+            className: `dsh-nudge-chip-badge${on ? ' on' : ''}`,
+            title: on ? t('removeFromBar') : t('addToBar'),
+            'aria-label': `${on ? t('removeFromBar') : t('addToBar')}：${preset.label}`,
+            'aria-pressed': on ? 'true' : 'false',
+            onMouseDown: keepFocus,
+            onPointerDown: (event) => {
+              if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+            },
+            onKeyDown: (event) => {
+              if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+            },
+            onClick: (event) => {
+              if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+              if (typeof props.onToggleBar === 'function') props.onToggleBar(preset.id, !on)
+            },
+          },
+          on ? '−' : '＋',
+        )
+      }
+
+      function useChipRow(runtime, presets, editing, from = 'window', moveBeside = null) {
         const rowRef = React.useRef(null)
         const dragRef = React.useRef(null)
         const flipRef = React.useRef(null)
@@ -460,7 +492,11 @@ import { keepFocus } from './view-parts.js'
           settleRef.current = { node, left, top }
           if (node !== undefined && node !== null) node.style.transform = ''
           const anchor = target < rest.length ? rest[target] : rest[rest.length - 1]
-          if (runtime.movePresetBeside(drag.id, anchor.id, target >= rest.length) !== true) {
+          const move =
+            moveBeside === null
+              ? runtime.movePresetBeside(drag.id, anchor.id, target >= rest.length)
+              : moveBeside(drag.id, anchor.id, target >= rest.length)
+          if (move !== true) {
             flipRef.current = null
             settleRef.current = null
           }
@@ -482,10 +518,11 @@ import { keepFocus } from './view-parts.js'
             ...props.presets.map((preset) =>
               props.editing
                 ? h(
-                    'button',
+                    'span',
                     {
                       key: preset.id,
-                      type: 'button',
+                      role: 'button',
+                      tabIndex: 0,
                       'data-preset-id': preset.id,
                       // The pill class keeps the box identical to the resting
                       // chip: the row must not rewrap when edit mode opens.
@@ -520,6 +557,7 @@ import { keepFocus } from './view-parts.js'
                     },
                     h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
                     h('span', { key: 'label', className: 'dsh-nudge-chip-label' }, preset.label),
+                    typeof props.onToggleBar === 'function' ? chipBarBadge(preset, t, props) : null,
                   )
                 : chipPill(preset, props.activeId === preset.id, t, props),
             ),

@@ -184,6 +184,8 @@ interface NudgeSettingsState {
   answerColor: string
   presetId: string
   presets: NudgePreset[]
+  /** The composer row's own order, over the pinned prompts. */
+  barOrder: string[]
   tips: string[]
   stats: NudgeStats
   annotations: NudgeAnnotation[]

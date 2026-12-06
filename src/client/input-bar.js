@@ -18,11 +18,10 @@
  */
 import { React, h } from './react.js'
 import { CHIP_CSS, varsRule } from './css.js'
+import { MAX_BAR_PROMPTS } from './constants.js'
 import { ChipRow, chipPress, useChipRow } from './view-chips.js'
 import { quickInputForm } from './view-parts.js'
 
-    /** How many pinned prompts the row shows before the rest live in the panel. */
-    const MAX_BAR_PROMPTS = 4
 
     /**
      * Style for the row. It rides the entry itself: the row lives in the
@@ -30,11 +29,17 @@ import { quickInputForm } from './view-parts.js'
      * brings the window's chip sheet with it.
      */
     const INPUT_BAR_CSS = `
-.dsh-nudge-input-bar{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.dsh-nudge-input-bar{position:relative;display:inline-flex;align-items:center;gap:8px;min-width:0}
 /* One pill per pinned prompt: a click writes it into the box, a hold sends. */
 .dsh-nudge-bar-item{box-sizing:content-box;position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:0;max-width:14em;height:24px;padding:0 12px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;overflow:hidden;-webkit-appearance:none;appearance:none;font:inherit;cursor:pointer;transition:border-color 110ms ease}
 .dsh-nudge-bar-item:hover,.dsh-nudge-bar-item:focus-within{border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38))}
 .dsh-nudge-bar-item:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+/* Edit mode on the row: the pills drag, and each carries its remove badge. */
+.dsh-nudge-input-bar-editing .dsh-nudge-bar-item{cursor:grab;touch-action:none;user-select:none;overflow:visible}
+.dsh-nudge-bar-item.dragging{cursor:grabbing;z-index:3;border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 8px 18px -8px rgba(15,23,42,.5)}
+.dsh-nudge-bar-badge{position:absolute;top:-6px;right:-6px;z-index:3;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;padding:0;border:1px solid var(--dsw-alias-brand-primary,#5686fe);border-radius:50%;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-brand-primary,#5686fe);font:inherit;font-size:11px;line-height:1;cursor:pointer}
+.dsh-nudge-bar-badge:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#5686fe) 14%,transparent)}
+.dsh-nudge-bar-badge:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:1px}
 /* The panel is wider than the rows that feed it, so its names show in full
    and only an unusually long one still ellipsizes. */
 .dsh-nudge-bar-all-menu .dsh-nudge-chip-pill .dsh-nudge-chip-label{max-width:12em}
@@ -149,8 +154,21 @@ import { quickInputForm } from './view-parts.js'
             /* unfocusable */
           }
         }, [state.nudgeEditId])
+        // The row keeps its own order: the pinned prompts as that order names
+        // them, then any pinned id it has not caught up with yet.
+        const barOrder = Array.isArray(state.barOrder) ? state.barOrder : []
         const pinned = presets.filter((preset) => preset.pinned === true)
-        const shown = pinned.slice(0, MAX_BAR_PROMPTS)
+        const ordered = []
+        for (const id of barOrder) {
+          const hit = pinned.find((item) => item.id === id)
+          if (hit !== undefined && ordered.indexOf(hit) < 0) ordered.push(hit)
+        }
+        for (const preset of pinned) {
+          if (ordered.indexOf(preset) < 0) ordered.push(preset)
+        }
+        const shown = ordered.slice(0, MAX_BAR_PROMPTS)
+        /** The row own drag controller: it commits to the row order only. */
+        const barRow = useChipRow(runtime, shown, editing, 'row', runtime.moveBarBeside)
         // The panel's search: label and body, case-insensitive. An empty query
         // keeps the whole list, so the panel looks as it always did.
         const query = typeof state.presetQuery === 'string' ? state.presetQuery : ''
@@ -219,16 +237,66 @@ import { quickInputForm } from './view-parts.js'
         if (presets.length === 0) {
           return h(
             'div',
-            { className: 'dsh-nudge-input-bar' },
+            {
+              ref: barRow.rowRef,
+              className: `dsh-nudge-input-bar${editing ? ' dsh-nudge-input-bar-editing' : ''}`,
+            },
             h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
             fork,
           )
         }
         // One pill per prompt: a click writes it into the draft, a hold sends.
-        // The row used to split every pill into two hit areas, and the wrong
-        // side sent work the user meant only to stage.
-        const chip = (preset) =>
-          h(
+        // In edit mode the pill turns into a drag handle and carries the
+        // badge that takes it off the row.
+        const chip = (preset) => {
+          if (editing === true) {
+            return h(
+              'span',
+              {
+                key: preset.id,
+                role: 'button',
+                tabIndex: 0,
+                'data-preset-id': preset.id,
+                className: 'dsh-nudge-bar-item',
+                title: `${preset.label}\n${preset.text}`,
+                onPointerDown: (event) => barRow.begin(event, preset),
+                onPointerMove: barRow.move,
+                onPointerUp: (event) => barRow.end(event, false),
+                onPointerCancel: (event) => barRow.end(event, false),
+                // The keyboard reorders the row the same way the window does.
+                onKeyDown: (event) => {
+                  if (event?.key !== 'ArrowLeft' && event?.key !== 'ArrowRight') return
+                  event.preventDefault()
+                  const live = shown.map((item) => item.id)
+                  const at = live.indexOf(preset.id)
+                  const to = at + (event.key === 'ArrowRight' ? 1 : -1)
+                  if (at < 0 || to < 0 || to >= live.length) return
+                  runtime.moveBarBeside(preset.id, live[to], event.key === 'ArrowRight')
+                },
+              },
+              h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
+              h('span', { key: 'label', className: 'dsh-nudge-bar-chip' }, preset.label),
+              h(
+                'button',
+                {
+                  key: 'badge',
+                  type: 'button',
+                  className: 'dsh-nudge-bar-badge',
+                  title: runtime.text('removeFromBar'),
+                  'aria-label': `${runtime.text('removeFromBar')}：${preset.label}`,
+                  onMouseDown: keepFocus,
+                  onPointerDown: (event) => event?.stopPropagation?.(),
+                  onKeyDown: (event) => event?.stopPropagation?.(),
+                  onClick: (event) => {
+                    event?.stopPropagation?.()
+                    runtime.setPresetBar(preset.id, false)
+                  },
+                },
+                '−',
+              ),
+            )
+          }
+          return h(
             'button',
             {
               key: preset.id,
@@ -243,6 +311,7 @@ import { quickInputForm } from './view-parts.js'
             h('span', { key: 'fill', className: 'dsh-nudge-chip-fill', 'aria-hidden': 'true' }),
             h('span', { key: 'label', className: 'dsh-nudge-bar-chip' }, preset.label),
           )
+        }
         // Escape hands the focus back, so the panel closes with it; a form's
         // own Escape cancels the form first and never reaches this.
         const leave = (event) => {
@@ -271,9 +340,20 @@ import { quickInputForm } from './view-parts.js'
           editing || (state.nudgeFormFrom === 'bar' && (state.nudgeDraftOpen === true || state.nudgeEditId !== null))
         return h(
           'div',
-          { className: 'dsh-nudge-input-bar' },
+          {
+            ref: barRow.rowRef,
+            className: `dsh-nudge-input-bar${editing ? ' dsh-nudge-input-bar-editing' : ''}`,
+          },
           h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
           ...shown.map(chip),
+          barRow.caretStyle === null
+            ? null
+            : h('span', {
+                key: 'bar-caret',
+                className: 'dsh-nudge-chip-caret',
+                style: barRow.caretStyle,
+                'aria-hidden': 'true',
+              }),
           h(
             'span',
             {
@@ -331,6 +411,7 @@ import { quickInputForm } from './view-parts.js'
                 rowRef: panel.rowRef,
                 onWrite: pickAndClose((id) => runtime.chipInsert(id)),
                 onSend: pickAndClose((id) => runtime.chipSend(id)),
+                onToggleBar: (id, on) => runtime.setPresetBar(id, on),
                 onEdit: (id) => runtime.startNudgeEdit(id, 'bar'),
                 onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
                 onBeginDrag: (event, preset) => panel.begin(event, preset),
