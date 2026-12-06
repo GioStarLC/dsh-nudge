@@ -6,7 +6,7 @@
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
-import { CHIP_SETTLE_MS } from './constants.js'
+import { CHIP_DRAG_SLOP, CHIP_HOLD_MS, CHIP_SETTLE_MS, CHIP_SHIFT_MS } from './constants.js'
 import { chipSlotAt } from './geometry.js'
 import { React, h } from './react.js'
 import { keepFocus } from './view-parts.js'
@@ -181,60 +181,87 @@ import { keepFocus } from './view-parts.js'
         }
       }
 
-      /** One 12px stroke glyph, drawn in a half's hit area and revealed on hover. */
-      function chipGlyph(half, d) {
-        return h(
-          'svg',
-          {
-            className: `dsh-nudge-chip-ico ${half}`,
-            viewBox: '0 0 12 12',
-            width: 10,
-            height: 10,
-            fill: 'none',
-            stroke: 'currentColor',
-            'stroke-width': 1.6,
-            'stroke-linecap': 'round',
-            'stroke-linejoin': 'round',
-            'aria-hidden': 'true',
+      /**
+       * One chip is one control: a click writes the prompt into the draft, a
+       * hold writes it and sends. The two halves this replaced split every
+       * press into a coin toss, and the wrong side sent work the user meant
+       * only to stage.
+       */
+      function chipPress(preset, props) {
+        /** The press in flight: its timer and the node that must swallow the click. */
+        let hold = null
+        /** Drop the charging flag wherever it was raised. */
+        const uncharge = (node) => {
+          if (node !== null && node !== undefined && node.dataset !== undefined) delete node.dataset.charging
+        }
+        const stop = () => {
+          if (hold === null) return
+          clearTimeout(hold.timer)
+          uncharge(hold.node)
+          hold = null
+        }
+        return {
+          // Keeping the press from moving focus keeps the caret and the native
+          // selection in the composer while the click lands.
+          onMouseDown: keepFocus,
+          onPointerDown: (event) => {
+            stop()
+            const node = event?.currentTarget ?? null
+            // The pill fills from the left while the press is held; the CSS
+            // animation runs for exactly the hold window.
+            if (node !== null && node.dataset !== undefined) node.dataset.charging = '1'
+            hold = {
+              node,
+              timer: setTimeout(() => {
+                hold = null
+                uncharge(node)
+                // The release still fires a click; mark the node so that click
+                // is not a second write on top of the send.
+                if (node !== null && node.dataset !== undefined) node.dataset.chipHeld = '1'
+                props.onSend(preset.id)
+              }, CHIP_HOLD_MS),
+            }
           },
-          h('path', { d }),
-        )
-      }
-
-      /** One half of a resting chip: a hit area that only shows its glyph on hover. */
-      function chipHalf(preset, half, label, d, onClick) {
-        return h(
-          'button',
-          {
-            key: half,
-            type: 'button',
-            className: `dsh-nudge-chip-side ${half}`,
-            'aria-label': `${label}：${preset.label}`,
-            onMouseDown: keepFocus,
-            onClick,
+          onPointerUp: stop,
+          onPointerCancel: stop,
+          onPointerLeave: stop,
+          onClick: (event) => {
+            const node = event?.currentTarget
+            if (node !== null && node !== undefined && node.dataset?.chipHeld === '1') {
+              delete node.dataset.chipHeld
+              return
+            }
+            props.onWrite(preset.id)
           },
-          chipGlyph(half, d),
-        )
+          // The keyboard does what the pointer does: Enter writes, Ctrl/⌘+Enter
+          // writes and sends.
+          onKeyDown: (event) => {
+            if (event?.key !== 'Enter' && event?.key !== ' ') return
+            event.preventDefault()
+            if (event.ctrlKey === true || event.metaKey === true) props.onSend(preset.id)
+            else props.onWrite(preset.id)
+          },
+        }
       }
 
       /**
-       * A resting chip: the name alone, with two half-width hit areas that show
-       * their glyphs only on hover. The left half writes the prompt into the
-       * draft; the right half appends it and sends. The pill never changes size,
-       * so the row never moves.
+       * A resting chip: one pill carrying the name. A click writes the prompt
+       * into the draft; holding it writes and sends. The pill never changes
+       * size, so the row never moves.
        */
       function chipPill(preset, active, t, props) {
         return h(
-          'span',
+          'button',
           {
             key: preset.id,
+            type: 'button',
             'data-preset-id': preset.id,
             className: `dsh-nudge-chip dsh-nudge-chip-pill${active ? ' active' : ''}`,
-            title: `${preset.label}\n${preset.text}`,
+            title: `${preset.label}\n${preset.text}\n${t('chipPressHint')}`,
+            ...chipPress(preset, props),
           },
-          h('span', { className: 'dsh-nudge-chip-label' }, preset.label),
-          chipHalf(preset, 'l', t('insert'), 'M6 2.5v7M2.5 6h7', () => props.onWrite(preset.id)),
-          chipHalf(preset, 'r', t('sendPrompt'), 'M6 9.5V2.5M2.8 5.6 6 2.4l3.2 3.2', () => props.onSend(preset.id)),
+          h('span', { key: 'fill', className: 'dsh-nudge-chip-fill', 'aria-hidden': 'true' }),
+          h('span', { key: 'label', className: 'dsh-nudge-chip-label' }, preset.label),
         )
       }
 
@@ -246,6 +273,202 @@ import { keepFocus } from './view-parts.js'
        * same from the keyboard. The row itself never reorders mid-drag; the drop
        * commits once.
        */
+      /**
+       * The drag state machine behind one chip row. The window row and the
+       * composer panel each own their refs and state; the measuring, painting
+       * and settling passes are shared here so the two rows behave the same.
+       *
+       * @param {any} runtime - the window runtime.
+       * @param {any[]} presets - the prompts this row renders, in row order.
+       * @param {boolean} editing - whether the row is in its drag/edit mode.
+       * @returns {any} the row ref, the caret style and the four handlers.
+       */
+      function useChipRow(runtime, presets, editing, from = 'window') {
+        const rowRef = React.useRef(null)
+        const dragRef = React.useRef(null)
+        const flipRef = React.useRef(null)
+        const settleRef = React.useRef(null)
+        const [dropIndex, setDropIndex] = React.useState(null)
+        const orderKey = presets.map((preset) => preset.id).join('|')
+        const useLayoutFocus = React.useLayoutEffect ?? React.useEffect
+
+        /** The row's boxes; the drag is judged against the copy frozen at its start. */
+        function layout() {
+          return chipRowBoxes(rowRef.current)
+        }
+
+        // The row is frozen for the whole drag: nothing reorders until the drop, so
+        // a long chip can no longer change the wrapping under the pointer and flip
+        // the target slot back and forth. What is left is the drop itself — the
+        // row takes its new order in one commit, and this pass animates it: the
+        // displaced chips from the boxes they had, the dropped chip from wherever
+        // the pointer left it.
+        useLayoutFocus(() => {
+          const before = flipRef.current
+          flipRef.current = null
+          const settle = settleRef.current
+          settleRef.current = null
+          const dropped = settle === null ? null : settle.node
+          if (before !== null && chipMotionOn()) {
+            for (const box of layout()) {
+              if (box.node === dropped) continue
+              const prev = before.get(box.id)
+              if (prev === undefined) continue
+              const dx = chipShiftOf(prev, box, 'left')
+              const dy = chipShiftOf(prev, box, 'top')
+              if (dx === 0 && dy === 0) continue
+              if (typeof box.node?.animate !== 'function') continue
+              try {
+                box.node.animate(
+                  [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+                  { duration: CHIP_SHIFT_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
+                )
+              } catch {
+                /* the motion is decoration */
+              }
+            }
+          }
+          if (settle !== null && chipMotionOn() && typeof settle.node?.animate === 'function') {
+            const box = layout().find((item) => item.node === settle.node)
+            if (box !== undefined) {
+              const dx = Math.round(settle.left - box.left)
+              const dy = Math.round(settle.top - box.top)
+              if (dx !== 0 || dy !== 0) {
+                try {
+                  settle.node.animate(
+                    [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+                    { duration: CHIP_SETTLE_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
+                  )
+                } catch {
+                  /* the motion is decoration */
+                }
+              }
+            }
+          }
+          const dragging = dragRef.current
+          if (dragging !== null && dragging.moved === true) paintChipUnderPointer(dragging, rowRef.current)
+        }, [orderKey])
+
+        /**
+         * Which slot the pointer is pointing at, counted against the boxes frozen
+         * at the start of the drag: the row does not move while dragging, so the
+         * same pointer position always yields the same slot — that is what stops
+         * a wide chip from flipping its neighbours back and forth. The index is
+         * an insertion point among the *other* chips, which is the same thing the
+         * drop needs.
+         */
+        function updateTarget(drag) {
+          if ((drag.boxes ?? []).length < 2) return
+          const index = chipTargetAt(drag)
+          if (drag.target === index) return
+          drag.target = index
+          setDropIndex(index)
+        }
+
+        /** Begin a press on a chip in edit mode; it becomes a drag past a few px. */
+        function begin(event, preset) {
+          if (editing !== true) return
+          const drag = chipDragFrom(event, preset.id)
+          if (drag !== null) dragRef.current = drag
+        }
+
+        /** Follow the pointer once a press has travelled far enough to be a drag. */
+        function move(event) {
+          const drag = dragRef.current
+          if (drag === null) return
+          if (typeof event?.clientX !== 'number' || typeof event?.clientY !== 'number') return
+          drag.lastX = event.clientX
+          drag.lastY = event.clientY
+          if (drag.moved !== true) {
+            if (Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY) < CHIP_DRAG_SLOP) return
+            drag.moved = true
+            drag.boxes = layout()
+            try {
+              drag.node?.classList?.add('dragging')
+            } catch {
+              /* the lift is decoration */
+            }
+          }
+          paintChipUnderPointer(drag, rowRef.current)
+          if (drag.boxes !== null) updateTarget(drag)
+        }
+
+        /**
+         * End a press in edit mode. A press that never moved is a click: it opens
+         * that entry's editor. One that moved is a drop: the list is committed to
+         * the slot the caret was showing, and the row animates into it.
+         */
+        function end(event, openEditor) {
+          const drag = dragRef.current
+          if (drag === null) return
+          dragRef.current = null
+          if (typeof drag.node?.releasePointerCapture === 'function' && drag.pointerId !== undefined) {
+            try {
+              drag.node.releasePointerCapture(drag.pointerId)
+            } catch {
+              /* already released */
+            }
+          }
+          try {
+            drag.node?.classList?.remove('dragging')
+          } catch {
+            /* decoration */
+          }
+          setDropIndex(null)
+          if (drag.moved === true) {
+            drop(drag)
+            return
+          }
+          if (openEditor !== false) runtime.startNudgeEdit(drag.id, from)
+        }
+
+        /**
+         * Commit the drop. The row was frozen for the whole drag, so the boxes
+         * read at its start are still the ones the pointer was judged against:
+         * the target index is an insertion point among the *other* chips, and the
+         * same index is what the order needs. One commit here, and the layout
+         * effect animates the row into it.
+         */
+        function drop(drag) {
+          const node = drag.node
+          let left = null
+          let top = null
+          try {
+            const rect = typeof node?.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null
+            if (rect !== null) {
+              left = rect.left
+              top = rect.top
+            }
+          } catch {
+            left = null
+            top = null
+          }
+          const rest = (drag.boxes ?? []).filter((box) => box.id !== drag.id)
+          const target = drag.target
+          if (rest.length === 0 || target === null || target === undefined || left === null) {
+            settleChipNode(node)
+            return
+          }
+          const ids = presets.map((preset) => preset.id)
+          const current = ids.indexOf(drag.id)
+          // Dropping on the slot the chip already occupies changes nothing.
+          if (current < 0 || target === current) {
+            settleChipNode(node)
+            return
+          }
+          flipRef.current = new Map((drag.boxes ?? []).map((box) => [box.id, box]))
+          settleRef.current = { node, left, top }
+          if (node !== undefined && node !== null) node.style.transform = ''
+          const anchor = target < rest.length ? rest[target] : rest[rest.length - 1]
+          if (runtime.movePresetBeside(drag.id, anchor.id, target >= rest.length) !== true) {
+            flipRef.current = null
+            settleRef.current = null
+          }
+        }
+
+        const caretStyle = editing === true && dropIndex !== null ? chipCaretAt(dragRef.current, dropIndex, rowRef.current) : null
+        return { rowRef, caretStyle, begin, move, end }
+      }
       function ChipRow(props) {
         const { t } = props
         return h(
@@ -264,7 +487,9 @@ import { keepFocus } from './view-parts.js'
                       key: preset.id,
                       type: 'button',
                       'data-preset-id': preset.id,
-                      className: `dsh-nudge-chip${props.activeId === preset.id ? ' active' : ''} dsh-nudge-chip-drag${
+                      // The pill class keeps the box identical to the resting
+                      // chip: the row must not rewrap when edit mode opens.
+                      className: `dsh-nudge-chip dsh-nudge-chip-pill${props.activeId === preset.id ? ' active' : ''} dsh-nudge-chip-drag${
                         props.editingId === preset.id ? ' editing' : ''
                       }`,
                       title: t('editChipHint'),
@@ -293,10 +518,8 @@ import { keepFocus } from './view-parts.js'
                         props.onMoveBeside(preset.id, live[to], event.key === 'ArrowRight')
                       },
                     },
-                    [
-                      h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
-                      preset.label,
-                    ],
+                    h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
+                    h('span', { key: 'label', className: 'dsh-nudge-chip-label' }, preset.label),
                   )
                 : chipPill(preset, props.activeId === preset.id, t, props),
             ),
@@ -312,25 +535,31 @@ import { keepFocus } from './view-parts.js'
               ? h(
                   'span',
                   { key: 'no-presets', className: 'dsh-nudge-presets-empty' },
-                  t(props.allCount === 0 ? 'presetsEmpty' : 'presetsAllDisabled'),
+                  // A filter's own empty line: the list is not empty, it is just
+                  // narrowed to nothing.
+                  props.emptyNote ?? t(props.allCount === 0 ? 'presetsEmpty' : 'presetsAllDisabled'),
                 )
               : null,
-            h(
-              'button',
-              {
-                key: 'add-preset',
-                type: 'button',
-                className: 'dsh-nudge-chip dsh-nudge-chip-add',
-                title: t('addPreset'),
-                'aria-label': t('addPreset'),
-                'aria-expanded': props.draftOpen,
-                onMouseDown: keepFocus,
-                onPointerDown: keepFocus,
-                onClick: props.onAdd,
-              },
-              `＋ ${t('quickAdd')}`,
-            ),
-            props.presets.length > 0
+            // A narrowed list is results only: adding or editing would put
+            // non-matching entries back in front of the eye.
+            props.hideActions === true
+              ? null
+              : h(
+                  'button',
+                  {
+                    key: 'add-preset',
+                    type: 'button',
+                    className: 'dsh-nudge-chip dsh-nudge-chip-add',
+                    title: t('addPreset'),
+                    'aria-label': t('addPreset'),
+                    'aria-expanded': props.draftOpen,
+                    onMouseDown: keepFocus,
+                    onPointerDown: keepFocus,
+                    onClick: props.onAdd,
+                  },
+                  `＋ ${t('quickAdd')}`,
+                ),
+            props.presets.length > 0 && props.hideActions !== true
               ? h(
                   'button',
                   {
@@ -351,4 +580,4 @@ import { keepFocus } from './view-parts.js'
       }
 
 
-export { ChipRow, chipMotionOn, chipRowBoxes, chipShiftOf, paintChipUnderPointer, chipTargetAt, chipCaretAt, chipDragFrom, settleChipNode }
+export { ChipRow, useChipRow, chipPress, chipMotionOn, chipRowBoxes, chipShiftOf, paintChipUnderPointer, chipTargetAt, chipCaretAt, chipDragFrom, settleChipNode }

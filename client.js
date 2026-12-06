@@ -86,6 +86,16 @@ const h = React.createElement;
                 : undefined,
           };
         }
+        // The branch button beside the row needs one fact about the draft,
+        // and only its empty/non-empty edge: publish that, never the text, so
+        // typing never re-renders the row.
+        const draftHeld =
+          (typeof latest.current?.draft === 'string' ? latest.current.draft.trim() : '') !== '' ||
+          (Array.isArray(latest.current?.attachmentIds) && latest.current.attachmentIds.length > 0);
+        React.useEffect(() => {
+          runtime.setComposerHasDraft(draftHeld);
+        }, [draftHeld]);
+        React.useEffect(() => () => runtime.setComposerHasDraft(false), []);
         // Render only stores the handle (no store update, so React never sees
         // a cross-component update during render); the effect activates it and
         // refreshes the focus flag, and releases it on unmount.
@@ -155,6 +165,8 @@ const h = React.createElement;
     const CHIP_SHIFT_MS = 150;
     /** How long a dropped chip takes to settle back into its slot, in ms. */
     const CHIP_SETTLE_MS = 130;
+    /** How long a press on a chip must hold before it sends instead of writing. */
+    const CHIP_HOLD_MS = 420;
     const NOTES_KEY = 'dsh-nudge:notes';
     /** Flow item attribute the shell uses for stable transcript anchors. */
     const ANCHOR_SELECTOR = '[data-chat-anchor-key]';
@@ -254,6 +266,8 @@ const h = React.createElement;
     const IDLE_NUDGE_EDIT = {
       nudgeEditing: false,
       nudgeEditId: null,
+      /** Which surface opened the add/edit form: the window row or the composer panel. */
+      nudgeFormFrom: /** @type {'window' | 'bar'} */ ('window'),
       nudgeEditLabel: '',
       nudgeEditText: '',
       nudgeEditError: '',
@@ -328,738 +342,6 @@ const h = React.createElement;
     const IDLE_CONFIRM_MS = 8000;
     /** Wait this long for the probe to appear in the durable log before calling it unadmitted. */
     const EVENT_RECEIPT_MS = 15000;
-
-/**
- * The prompts on the composer's own left row.
- *
- * Pinned prompts render as pills of fixed width: the name is centred and the
- * pill keeps room on both sides for the two ends. At rest that room is empty;
- * hovering (or focusing) fades two small icons into it. The left half writes
- * the prompt into the draft, the right half appends it and sends. The pill
- * never changes size, so nothing on the row moves.
- *
- * The row ends with one list button. It opens a panel listing every quick
- * input — pinned or not — and each row in it carries the same two ends: the
- * label writes the prompt into the draft, the arrow on its right appends and
- * sends. The panel opens on hover or on focus, so a click opens it too, and
- * Escape hands the focus back.
- *
- * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
- */
-
-    /** How many pinned prompts the row shows before the rest live in the panel. */
-    const MAX_BAR_PROMPTS = 4;
-
-    /**
-     * Style for the row. It rides the entry itself: the row lives in the
-     * shell's input row, outside the window's own stylesheet.
-     */
-    const INPUT_BAR_CSS = `
-.dsh-nudge-input-bar{display:inline-flex;align-items:center;gap:8px;min-width:0}
-/* Fixed width: the side room is reserved at rest, so hovering only reveals. */
-.dsh-nudge-bar-item{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:0;max-width:14em;height:24px;padding:0 26px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px}
-.dsh-nudge-bar-item:hover,.dsh-nudge-bar-item:focus-within{border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38))}
-.dsh-nudge-bar-chip{min-width:0;max-width:4.6em;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);font:inherit;font-size:12px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color 120ms ease}
-.dsh-nudge-bar-item:hover .dsh-nudge-bar-chip,.dsh-nudge-bar-item:focus-within .dsh-nudge-bar-chip{color:var(--dsw-alias-label-primary,#1a1a1a)}
-.dsh-nudge-bar-side{position:absolute;top:1px;bottom:1px;width:calc(50% - 1px);padding:0;border:0;border-radius:999px;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer;transition:background 110ms ease}
-.dsh-nudge-bar-side.l{left:1px}
-.dsh-nudge-bar-side.r{right:1px}
-.dsh-nudge-bar-side:hover{background:var(--dn-hover,rgba(127,127,127,.12))}
-.dsh-nudge-bar-side:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
-/* The two icons live in the reserved room and only fade in. */
-.dsh-nudge-bar-ico{position:absolute;top:50%;margin-top:-6px;width:12px;height:12px;color:var(--dsw-alias-label-secondary,#5a5a66);opacity:0;transform:scale(.7);pointer-events:none;transition:opacity 110ms ease,transform 150ms cubic-bezier(.16,1,.3,1)}
-.dsh-nudge-bar-ico.l{left:8px}
-.dsh-nudge-bar-ico.r{right:8px}
-.dsh-nudge-bar-item:hover .dsh-nudge-bar-ico,.dsh-nudge-bar-item:focus-within .dsh-nudge-bar-ico{opacity:1;transform:none}
-/* The all-prompts entry: one square list button at the end of the row. */
-.dsh-nudge-bar-all{position:relative;display:inline-flex}
-.dsh-nudge-bar-all-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease}
-.dsh-nudge-bar-all:hover .dsh-nudge-bar-all-btn,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-btn{background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
-.dsh-nudge-bar-all-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
-.dsh-nudge-bar-all .dsh-nudge-bar-all-menu{display:none}
-.dsh-nudge-bar-all:hover .dsh-nudge-bar-all-menu,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-menu{display:flex}
-.dsh-nudge-bar-all-menu{position:absolute;right:0;bottom:calc(100% + 6px);z-index:60;flex-direction:column;min-width:184px;max-width:260px;max-height:264px;overflow:auto;padding:4px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 30px rgba(0,0,0,.16)}
-.dsh-nudge-bar-all-row{display:flex;align-items:center;height:28px;border-radius:6px}
-.dsh-nudge-bar-all-row:hover,.dsh-nudge-bar-all-row:focus-within{background:var(--dn-hover,rgba(127,127,127,.12))}
-.dsh-nudge-bar-all-pick{flex:1;min-width:0;height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;line-height:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.dsh-nudge-bar-all-pick:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
-/* The send arrow is the row's right half: it fades in with the row. */
-.dsh-nudge-bar-all-send{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-right:2px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;opacity:0;transition:opacity 110ms ease,background 110ms ease,color 110ms ease}
-.dsh-nudge-bar-all-row:hover .dsh-nudge-bar-all-send,.dsh-nudge-bar-all-row:focus-within .dsh-nudge-bar-all-send{opacity:1}
-.dsh-nudge-bar-all-send:hover{background:rgba(127,127,127,.16);color:var(--dsw-alias-label-primary,#1a1a1a)}
-.dsh-nudge-bar-all-send:focus-visible{opacity:1;outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
-`;
-
-    /** One 12px stroke glyph. */
-    const glyph = (className, d) =>
-      h(
-        'svg',
-        {
-          className,
-          viewBox: '0 0 12 12',
-          width: 12,
-          height: 12,
-          fill: 'none',
-          stroke: 'currentColor',
-          'stroke-width': 1.6,
-          'stroke-linecap': 'round',
-          'stroke-linejoin': 'round',
-          'aria-hidden': 'true',
-        },
-        h('path', { d }),
-      );
-
-    /** Glyph paths: the list mark and the two ends of a row. */
-    const LIST_ICON = 'M2 3h8M2 6h8M2 9h8';
-    const INSERT_ICON = 'M6 2.5v7M2.5 6h7';
-    const SEND_ICON = 'M6 9.5V2.5M2.8 5.6 6 2.4l3.2 3.2';
-
-    /**
-     * The prompts on the composer's own left row. The left half of a pill
-     * appends the prompt to the draft on a new line; the right half appends it
-     * and sends the draft as it stands. The row never sends on its own — that
-     * needs the explicit press — and never moves the window.
-     *
-     * The list button at the end opens the full list: every quick input, in
-     * settings order, each row writing on its label and sending on its arrow.
-     * @param runtime - the window runtime.
-     * @returns the slot component.
-     */
-    function makeInputBar(runtime) {
-      const useSyncExternalStore =
-        React.useSyncExternalStore ??
-        function useSyncExternalStoreFallback(subscribe, getSnapshot) {
-          return getSnapshot()
-        };
-      return function NudgeInputBar() {
-        const state = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot, runtime.getSnapshot);
-        const presets = Array.isArray(state.presets) ? state.presets : [];
-        if (presets.length === 0) return null
-        const pinned = presets.filter((preset) => preset.pinned === true);
-        const shown = pinned.slice(0, MAX_BAR_PROMPTS);
-        // Keeping the press from moving focus keeps the caret and the native
-        // selection in the composer while the click lands.
-        const keepFocus = (event) => {
-          if (event && typeof event.preventDefault === 'function') event.preventDefault();
-        };
-        // Both ends are buttons laid over the pill; the icons inside them are
-        // only decoration, so the click always lands on a half.
-        const side = (preset, className, label, d, onClick) =>
-          h(
-            'button',
-            {
-              type: 'button',
-              className: `dsh-nudge-bar-side ${className}`,
-              'aria-label': `${label}：${preset.label}`,
-              onMouseDown: keepFocus,
-              onClick,
-            },
-            glyph(`dsh-nudge-bar-ico ${className.startsWith('l') ? 'l' : 'r'}`, d),
-          );
-        const chip = (preset) =>
-          h(
-            'span',
-            { key: preset.id, className: 'dsh-nudge-bar-item', title: `${preset.label}\n${preset.text}` },
-            h('span', { className: 'dsh-nudge-bar-chip' }, preset.label),
-            side(preset, 'l dsh-nudge-bar-insert', runtime.text('insert'), INSERT_ICON, () =>
-              runtime.insertPreset(preset.id),
-            ),
-            side(preset, 'r dsh-nudge-bar-send', runtime.text('sendPrompt'), SEND_ICON, () =>
-              runtime.sendDraft(preset.id),
-            ),
-          );
-        // Selecting a row drops the focus the panel opened on, so the panel
-        // closes once the pointer leaves the row.
-        const pick = (preset, event) => {
-          event?.currentTarget?.blur?.();
-          runtime.insertPreset(preset.id);
-        };
-        const fire = (preset, event) => {
-          event?.currentTarget?.blur?.();
-          runtime.sendDraft(preset.id);
-        };
-        // Arrow keys walk the panel; Enter and Space are the buttons' own.
-        /** @returns {any} */
-        const focusedNode = () => (typeof document !== 'undefined' ? document.activeElement : null);
-        const walk = (event) => {
-          const key = event?.key;
-          if (key === 'Escape') {
-            focusedNode()?.blur?.();
-            return
-          }
-          if (key !== 'ArrowDown' && key !== 'ArrowUp') return
-          event.preventDefault?.();
-          const menu = event.currentTarget;
-          /** @type {any[]} */
-          const picks =
-            menu && typeof menu.querySelectorAll === 'function'
-              ? Array.from(menu.querySelectorAll('.dsh-nudge-bar-all-pick'))
-              : [];
-          if (picks.length === 0) return
-          const current = picks.indexOf(focusedNode());
-          const step = key === 'ArrowDown' ? 1 : -1;
-          const next = current < 0 ? (step > 0 ? 0 : picks.length - 1) : (current + step + picks.length) % picks.length;
-          picks[next]?.focus?.();
-        };
-        const row = (preset) =>
-          h(
-            'div',
-            { key: preset.id, className: 'dsh-nudge-bar-all-row', role: 'none' },
-            h(
-              'button',
-              {
-                type: 'button',
-                role: 'menuitem',
-                className: 'dsh-nudge-bar-all-pick',
-                title: preset.text,
-                'aria-label': `${runtime.text('insert')}：${preset.label}`,
-                onClick: (event) => pick(preset, event),
-              },
-              preset.label,
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                role: 'menuitem',
-                className: 'dsh-nudge-bar-all-send',
-                title: runtime.text('sendPrompt'),
-                'aria-label': `${runtime.text('sendPrompt')}：${preset.label}`,
-                onClick: (event) => fire(preset, event),
-              },
-              glyph('dsh-nudge-bar-all-send-ico', SEND_ICON),
-            ),
-          );
-        return h(
-          'div',
-          { className: 'dsh-nudge-input-bar' },
-          h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS),
-          ...shown.map(chip),
-          h(
-            'span',
-            { key: 'all', className: 'dsh-nudge-bar-all' },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-nudge-bar-all-btn',
-                'aria-haspopup': 'menu',
-                'aria-label': runtime.text('allPrompts'),
-                title: runtime.text('allPrompts'),
-                onMouseDown: keepFocus,
-              },
-              glyph('dsh-nudge-bar-all-ico', LIST_ICON),
-            ),
-            h(
-              'div',
-              { className: 'dsh-nudge-bar-all-menu', role: 'menu', 'aria-label': runtime.text('allPrompts'), onKeyDown: walk },
-              ...presets.map(row),
-            ),
-          ),
-        )
-      }
-    }
-
-/**
- * The two dictionaries the Client locale service receives.
- *
- * One key set, two languages; the visible text is read from here.
- *
- * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
- */
-    const ZH = {
-      title: 'dsh-nudge',
-      ask: '询问状态',
-      askHint: '向 agent 询问当前状态',
-      insert: '写入输入框',
-      insertHint: '把选中的快捷输入追加到输入框末尾',
-      insertUnavailable: '输入框未就绪，暂时无法写入文案。',
-      sendPrompt: '发送',
-      turboTitle: '急速模式',
-      turboDesc: '窗口不显示发送按钮，快捷输入照常可用。',
-      turboTip: '不显示发送按钮，只留快捷输入',
-      switchOn: '开',
-      switchOff: '关',
-      answerLabel: '我的回答：',
-      annotationsTitle: '批注',
-      annotationPlaceholder: '填写批注，可留空…',
-      annotationsHint: '选中对话里的文字，选区旁会弹出批注卡片；批注汇总在这里。',
-    highlightHint: '点对话里的高亮，可以改批注或取消高亮。',
-      annotationsOffHint: '快速批注已关闭；打开批注栏的开关才能从选中文字添加批注。',
-      addAnnotation: '存为批注',
-      asAnswer: '记为答案',
-      asAnswerHint: '记为答案：高亮整段，选中的文字作为批注',
-      deleteAnnotation: '取消高亮',
-      writeAnnotations: '写入输入框',
-    writtenTag: '已写入',
-      sendAnnotations: '发送',
-      quickOn: '快速批注：开',
-      quickOff: '快速批注：关',
-      quickTitle: '快速批注',
-      quickHint: '选中对话文字就弹出批注卡片；关闭后不能从选中文字添加批注。',
-      quickTip: '选中文字就弹出批注卡片',
-      autoPasteTitle: '自动粘贴批注',
-      autoPasteDesc: '启用后，点进输入框会把待发送的批注写进草稿，并清空待发送列表。',
-      autoPasteTip: '点进输入框时写入待发送的批注',
-      tipOn: '已开启',
-      tipOff: '已关闭',
-      settingsTip: '打开或收起窗内设置面板',
-      autoPasteOn: '自动粘贴批注：开',
-      autoPasteOff: '自动粘贴批注：关',
-      appearanceTitle: '外观',
-      frameTitle: '窗口边框',
-      frameDesc: '悬浮窗描边的粗细。',
-      frameNone: '无',
-      frameThin: '细',
-      frameNormal: '标准',
-      frameThick: '粗',
-      answerColorTitle: '答案颜色',
-      answerColorDesc: '「记为答案」的按钮和它画出的高亮共用这个颜色。',
-      answerColorRose: '玫',
-      answerColorPlum: '梅',
-      answerColorIndigo: '靛',
-      answerColorAzure: '蓝',
-      answerColorTeal: '青',
-      answerColorJade: '玉',
-      copyHint: '复制选中的原文',
-      deliveryTitle: '发送方式',
-      deliveryDesc: '直接打断会中止当前回答；排队等这一轮结束。',
-      deliveryTipSteer: '点发送时立刻中止当前回答',
-      deliveryTipQueue: '等当前这一轮结束后再处理',
-      nudgeModule: '快捷输入',
-      quickAdd: '新增',
-      quickAddTitle: '标题',
-      quickAddBody: '正文',
-      quickEdit: '编辑',
-      quickEditHint: '编辑快捷输入：拖动排序，点一下改内容',
-      editChipHint: '拖动排序，点一下修改；聚焦后按 ← → 移动，Enter 修改',
-      editPresetHead: '编辑快捷输入',
-      collapseAnnotations: '收起批注',
-      expandAnnotations: '展开批注',
-      collapseNudge: '收起快捷输入',
-      expandNudge: '展开快捷输入',
-      agree: '同意',
-      agreeHint: '同意这段，记成批注',
-      disagree: '不同意',
-      disagreeHint: '不同意这段，记成批注',
-      copiedShort: '已复制',
-      copyFailedShort: '复制失败',
-      saveAnnotation: '保存',
-      asking: '等待回答…',
-      again: '再问一次',
-      collapseHint: '拖动可移动',
-      foldHint: '点击收起为圆形按钮',
-      expand: '展开 dsh-nudge 窗口',
-      statusIdle: '未询问',
-      statusWaiting: '等待中',
-      statusDone: '已返回',
-      statusError: '失败',
-      mode: '发送方式',
-      queue: '排队',
-      steer: '直接打断',
-      preset: '快捷输入',
-      noSession: '没有打开的会话，无法询问。',
-      waitingQuestion: 'agent 正在等待你的回答',
-      transportMissing: '当前界面没有发送通道，无法发起询问。',
-      deliveryFailed: '发送失败',
-      sessionClosed: '会话已结束或已归档，无法询问。',
-      badRequest: '发送内容被拒绝，无法询问。',
-      timeoutNote: '等待回答超时（agent 可能仍在运行）。',
-      stillRunningNote: 'agent 仍在运行，继续等待回答。',
-      unconfirmedNote: '未能确认是否已回答，请查看对话。',
-      noReceiptNote: '未收到发送确认（会话可能已归档或已结束）。',
-      turnBlockedNote: '会话已归档或被阻止运行，本轮没有回答。',
-      turnFailedNote: '本轮执行失败，没有拿到回答。',
-      turnAbortedNote: '本轮被中止，没有拿到回答。',
-      noAnswerNote: '本轮没有产生回答。',
-      newResult: '有新结果',
-      settings: '发送方式',
-      presetsHint: '点一下窗口里的快捷输入就能切换；设置只保存在本机。',
-      presetList: '列表',
-      presetsEmpty: '还没有快捷输入，点「新增快捷输入」加一条。',
-      presetsAllDisabled: '快捷输入都已停用，可在设置里重新启用。',
-      presetLabel: '名称',
-      presetText: '发给 agent 的话',
-      addPreset: '新增快捷输入',
-      resetPresets: '恢复默认',
-      deletePreset: '删除',
-      presetCount: '共 {n} 条',
-      placeWindow: '悬浮窗',
-      placeWindowShort: '窗',
-      placeWindowHint: '显示在悬浮窗的快捷输入里',
-      placeWindowOffHint: '不在悬浮窗里显示；仍可放到输入框下面',
-      placeInput: '输入框',
-      placeInputShort: '框',
-      placeInputHint: '显示在输入框下面那一行，点一下写进输入框',
-      allPrompts: '全部快捷输入',
-      presetTextRequired: '内容不能为空。',
-      expandAllPresets: '全部展开',
-      collapseAllPresets: '全部折叠',
-      editPreset: '编辑',
-      savePreset: '保存',
-      cancelPreset: '取消',
-      dragPreset: '拖动排序；聚焦后按 ↑ ↓ 也能移动',
-      editTip: '编辑这行文案',
-      expandPreset: '展开正文',
-      collapsePreset: '收起正文',
-      importPresets: '批量导入',
-      importHint: '每段空三行以上；第一行是名称，其余是内容。',
-      importPlaceholder: '标题\n正文\n\n\n\n标题\n正文',
-      importSubmit: '导入',
-      importAdded: '已导入 {n} 条',
-      importSkipped: '跳过 {n} 条（重复内容）',
-      importEmpty: '没有识别出可导入的内容。',
-      exportPresets: '批量导出',
-      exportHint: '按「批量导入」的格式复制全部条目（含已停用）。',
-      exportDone: '已复制 {n} 条到剪贴板',
-      exportFailed: '复制失败，请检查浏览器的剪贴板权限。',
-      exportEmpty: '还没有可导出的条目。',
-      tipsTitle: '状态行',
-      tipsHint: '窗口空闲时轮流显示；开关提示会停留 5 秒。',
-      tipsCount: '共 {n} 句',
-      tipsPlaceholder: '一句闲时提示',
-      tipsPastePlaceholder: '粘贴整段会自动拆行；也可以一行一句，Ctrl+Enter 添加',
-      tipsAdded: '已添加 {n} 句',
-      tipsSkipped: '跳过 {n} 行空行、重复或超上限的行',
-      addTip: '添加',
-      resetTips: '恢复默认',
-      deleteTip: '删除',
-      tipLimit: '最多 20 句，先删一句再新增。',
-      tipTextRequired: '文案不能为空。',
-      tipLast: '至少保留一句。',
-      statsTitle: '使用统计',
-      statsHint: '按天记录快捷输入和批注，发送或写入都算一次快捷输入。只保存在本机。',
-      statsToday: '今天',
-      statsAnnotation: '批注',
-      statsEmpty: '近 15 天还没有使用记录。',
-      statsTimes: '近 15 天共 {n} 次',
-      statsPeak: '单日最高 {n} 次',
-      statsLegendInput: '快捷输入',
-      statsTopTitle: '快捷输入 Top 3',
-      statsTopEmpty: '近 15 天还没有用过快捷输入。',
-      statsTopSince: '快捷输入明细从本次更新后开始记录。',
-      statsTopShare: '这 3 条合计 {n} 次',
-      statsCountUnit: '{n} 次',
-      settingsTitle: '状态询问',
-      settingsHead: '设置',
-      back: '返回',
-      openSettings: '打开设置',
-    };
-
-    const EN = {
-      title: 'dsh-nudge',
-      ask: 'Ask status',
-      askHint: 'Ask the agent for a status update',
-      insert: 'Insert text',
-      insertHint: 'Append the chosen quick input to the end of the input box',
-      insertUnavailable: 'The input box is not ready; cannot insert the text.',
-      sendPrompt: 'Send',
-      turboTitle: 'Turbo mode',
-      turboDesc: 'The send button is hidden; the quick inputs work as usual.',
-      turboTip: 'Hides the send button and keeps the quick inputs',
-      switchOn: 'on',
-      switchOff: 'off',
-      answerLabel: 'My answer: ',
-      annotationsTitle: 'Notes',
-      annotationPlaceholder: 'Write a note, or leave it empty…',
-      annotationsHint: 'Select text in the conversation and a note card opens beside it; notes are collected here.',
-    highlightHint: 'Click a highlight in the conversation to edit its note or remove the mark.',
-      annotationsOffHint: 'Quick notes are off; turn them on in the note header to add notes from a selection.',
-      addAnnotation: 'Save as note',
-      asAnswer: 'Save as answer',
-      asAnswerHint: 'Save as the answer: highlight the whole passage, keep the selection as the note',
-      deleteAnnotation: 'Remove highlight',
-      writeAnnotations: 'Write to input',
-    writtenTag: 'Written',
-      sendAnnotations: 'Send',
-      quickOn: 'Quick notes: on',
-      quickOff: 'Quick notes: off',
-      quickTitle: 'Quick notes',
-      quickHint: 'Selecting conversation text opens a note card; when off, a selection cannot add a note.',
-      quickTip: 'Select text and the note card opens',
-      autoPasteTitle: 'Auto-paste notes',
-      autoPasteDesc: 'When on, clicking into the input box writes pending notes into the draft and clears the pending list.',
-      autoPasteTip: 'Clicking into the input box writes pending notes',
-      tipOn: 'On',
-      tipOff: 'Off',
-      settingsTip: 'Open or close the settings panel in this window',
-      autoPasteOn: 'Auto-paste notes: on',
-      autoPasteOff: 'Auto-paste notes: off',
-      appearanceTitle: 'Appearance',
-      frameTitle: 'Window border',
-      frameDesc: 'How thick the floating window outline is.',
-      frameNone: 'None',
-      frameThin: 'Thin',
-      frameNormal: 'Standard',
-      frameThick: 'Thick',
-      answerColorTitle: 'Answer colour',
-      answerColorDesc: 'Shared by the Save-as-answer button and the highlight it paints.',
-      answerColorRose: 'Rose',
-      answerColorPlum: 'Plum',
-      answerColorIndigo: 'Indigo',
-      answerColorAzure: 'Azure',
-      answerColorTeal: 'Teal',
-      answerColorJade: 'Jade',
-      copyHint: 'copy this passage',
-      deliveryTitle: 'Send mode',
-      deliveryDesc: 'Interrupt stops the current answer; Queue waits for the turn to finish.',
-      deliveryTipSteer: 'Sending stops the current answer right away',
-      deliveryTipQueue: 'Sending waits for the running turn to finish',
-      nudgeModule: 'Quick input',
-      quickAdd: 'Add',
-      quickAddTitle: 'Title',
-      quickAddBody: 'Body',
-      quickEdit: 'Edit',
-      quickEditHint: 'Edit quick inputs: drag to reorder, click one to change it',
-      editChipHint: 'Drag to reorder, click to edit; focus and press ← / → to move, Enter to edit',
-      editPresetHead: 'Edit quick input',
-      collapseAnnotations: 'Collapse notes',
-      expandAnnotations: 'Expand notes',
-      collapseNudge: 'Collapse quick input',
-      expandNudge: 'Expand quick input',
-      agree: 'Agree',
-      agreeHint: 'Agree with this, recorded as a note',
-      disagree: 'Disagree',
-      disagreeHint: 'Disagree with this, recorded as a note',
-      copiedShort: 'Copied',
-      copyFailedShort: 'Copy failed',
-      saveAnnotation: 'Save',
-      asking: 'Waiting…',
-      again: 'Ask again',
-      collapseHint: 'Drag to move',
-      foldHint: 'Click to fold into a round button',
-      expand: 'Expand the dsh-nudge window',
-      statusIdle: 'Not asked',
-      statusWaiting: 'Waiting',
-      statusDone: 'Answered',
-      statusError: 'Failed',
-      mode: 'Send mode',
-      queue: 'Queue',
-      steer: 'Interrupt',
-      preset: 'Quick input',
-      noSession: 'No open conversation to ask.',
-      waitingQuestion: 'The agent is waiting for your answer',
-      transportMissing: 'This page has no send channel, so the request cannot be sent.',
-      deliveryFailed: 'Send failed',
-      sessionClosed: 'This session has ended or been archived; it cannot be asked.',
-      badRequest: 'The message was rejected.',
-      timeoutNote: 'Timed out waiting for the answer (the agent may still be running).',
-      stillRunningNote: 'The agent is still running; still waiting for the answer.',
-      unconfirmedNote: 'Could not confirm whether the answer arrived; check the conversation.',
-      noReceiptNote: 'No send confirmation was received (the session may be archived or closed).',
-      turnBlockedNote: 'This session is archived or blocked, so the turn produced no answer.',
-      turnFailedNote: 'The turn failed, so no answer arrived.',
-      turnAbortedNote: 'The turn was aborted, so no answer arrived.',
-      noAnswerNote: 'The turn produced no answer.',
-      newResult: 'New result',
-      settings: 'Send mode',
-      presetsHint: 'Click a quick input in the window to switch; settings stay on this machine.',
-      presetList: 'List',
-      presetsEmpty: 'No quick inputs yet; add one.',
-      presetsAllDisabled: 'Every quick input is disabled. Re-enable one in settings.',
-      presetLabel: 'Name',
-      presetText: 'What the agent receives',
-      addPreset: 'Add quick input',
-      resetPresets: 'Reset defaults',
-      deletePreset: 'Delete',
-      presetCount: '{n} total',
-      placeWindow: 'Window',
-      placeWindowShort: 'W',
-      placeWindowHint: 'Shown among the window’s quick inputs',
-      placeWindowOffHint: 'Hidden from the window; can still sit under the input',
-      placeInput: 'Input',
-      placeInputShort: 'I',
-      placeInputHint: 'Shown on the row under the input; one click writes it into the box',
-      allPrompts: 'All quick inputs',
-      presetTextRequired: 'The text cannot be empty.',
-      expandAllPresets: 'Expand all',
-      collapseAllPresets: 'Collapse all',
-      editPreset: 'Edit',
-      savePreset: 'Save',
-      cancelPreset: 'Cancel',
-      dragPreset: 'Drag to reorder; focus and press ↑ / ↓ to move',
-      editTip: 'Edit this line',
-      expandPreset: 'Show the text',
-      collapsePreset: 'Hide the text',
-      importPresets: 'Import',
-      importHint: 'Separate entries with three or more blank lines; the first line is the name, the rest is the text.',
-      importPlaceholder: 'Name\nText\n\n\n\nName\nText',
-      importSubmit: 'Import',
-      importAdded: 'Imported {n}',
-      importSkipped: 'skipped {n} (duplicate text)',
-      importEmpty: 'Nothing to import was found.',
-      exportPresets: 'Export',
-      exportHint: 'Copy every entry in the import format, including disabled ones.',
-      exportDone: 'Copied {n} to the clipboard',
-      exportFailed: 'Copy failed; check the browser clipboard permission.',
-      exportEmpty: 'There is nothing to export yet.',
-      tipsTitle: 'Status line',
-      tipsHint: 'Rotates while the window is idle; switch messages hold for 5 seconds.',
-      tipsCount: '{n} lines',
-      tipsPlaceholder: 'One idle line',
-      tipsPastePlaceholder: 'Paste a block and it splits per line; Ctrl+Enter adds a line',
-      tipsAdded: 'Added {n} lines',
-      tipsSkipped: 'skipped {n} blank, duplicate or over-limit lines',
-      addTip: 'Add',
-      resetTips: 'Reset defaults',
-      deleteTip: 'Delete',
-      tipLimit: 'At most 20 lines; delete one first.',
-      tipTextRequired: 'The line cannot be empty.',
-      tipLast: 'Keep at least one line.',
-      statsTitle: 'Usage',
-      statsHint: 'Daily counts of quick inputs (sent or written) and notes. Kept on this machine only.',
-      statsToday: 'Today',
-      statsAnnotation: 'Notes',
-      statsEmpty: 'No usage in the last 15 days.',
-      statsTimes: '{n} in 15 days',
-      statsPeak: 'Peak {n} a day',
-      statsLegendInput: 'Quick input',
-      statsTopTitle: 'Top 3 quick inputs',
-      statsTopEmpty: 'No quick input used in the last 15 days.',
-      statsTopSince: 'Per-item detail starts with this update.',
-      statsTopShare: '{n} uses for these 3',
-      statsCountUnit: '{n} uses',
-      settingsTitle: 'Status Nudge',
-      settingsHead: 'Settings',
-      back: 'Back',
-      openSettings: 'Open settings',
-    };
-
-/**
- * Reading the Client context: language, target Session, status and event text.
- *
- * Every shell seam this plugin reads is narrowed here, so the runtime sees one shape.
- *
- * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
- */
-    /** Client-minted request identity persisted on the accepted user message. */
-    function mintRequestId() {
-      return `nudge-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-    }
-
-    /** The browser time zone, forwarded so the Host can record it. */
-    function timeZoneOf() {
-      try {
-        return Intl.DateTimeFormat().resolvedOptions().timeZone
-      } catch {
-        return undefined
-      }
-    }
-
-    /** Active locale id, with the browser language as the fallback. */
-    function readLang(ctx) {
-      try {
-        const snapshot = ctx.get?.('locale')?.getLocale?.();
-        const active = snapshot && typeof snapshot.active === 'string' ? snapshot.active : '';
-        if (/^zh/i.test(active)) return 'zh'
-        if (active.length > 0) return 'en'
-      } catch {
-        /* locale service absent */
-      }
-      const nav = typeof navigator !== 'undefined' ? navigator.language || '' : '';
-      return /^zh/i.test(nav) ? 'zh' : 'en'
-    }
-
-    /** The conversation the main view retains — the session a click is about. */
-    function resolveTarget(ctx) {
-      const list = ctx.get?.('sessions')?.list?.getSnapshot?.();
-      if (list === null || typeof list !== 'object' || !Array.isArray(list.ids)) return undefined
-      for (const id of list.ids) {
-        const row = list.byId?.[id];
-        const retained = row?.retainedBy?.mainView ?? 0;
-        if (retained > 0) {
-          const title = typeof row.title === 'string' && row.title.length > 0
-            ? row.title
-            : row.displayTitle;
-          return { sessionId: String(id), title: typeof title === 'string' ? title : String(id) }
-        }
-      }
-      return undefined
-    }
-
-    /** The unified session status fact for one session. */
-    function statusOf(ctx, sessionId) {
-      try {
-        return ctx.get?.('uiSession')?.sessionStatus?.getSnapshot?.()?.get(sessionId)
-      } catch {
-        return undefined
-      }
-    }
-
-    /**
-     * The shipped session Remote namespace, wherever the composition exposes it.
-     *
-     * Typert registers it both as its own service key (`remote.session`) and as
-     * a property on the `remote` face; read whichever answers so a future
-     * composition change does not take the button down silently.
-     */
-    function sessionRemoteOf(ctx) {
-      const candidates = [];
-      try {
-        candidates.push(ctx.get?.('remote.session'));
-      } catch {
-        /* unknown key */
-      }
-      try {
-        candidates.push(ctx.get?.('remote')?.session);
-      } catch {
-        /* unknown key */
-      }
-      for (const candidate of candidates) {
-        if (candidate && typeof candidate.prompt === 'function') return candidate
-      }
-      return undefined
-    }
-
-    /**
-     * The durable event window of one session, when its binding is live.
-     *
-     * The window is what the Conversation assembler reads; the window here is
-     * only used to observe *that* the probe was admitted and *that* the next
-     * assistant message arrived — never to read or render its content.
-     */
-    function eventSourceOf(ctx, sessionId) {
-      try {
-        return ctx.get?.('sessions')?.binding?.(sessionId)?.eventSource
-      } catch {
-        return undefined
-      }
-    }
-
-    /** Highest durable seq currently in one event window. */
-    function lastDurableSeq(windowSnapshot) {
-      let last = 0;
-      const entries = windowSnapshot?.entries;
-      if (!Array.isArray(entries)) return last
-      for (const item of entries) {
-        if (item?.type !== 'event') continue
-        const seq = item.event?.seq;
-        if (typeof seq === 'number' && seq > last) last = seq;
-      }
-      return last
-    }
-
-    /** Visible text blocks of one durable `user/message` event. */
-    function userMessageText(event) {
-      const content = event?.data?.content;
-      if (!Array.isArray(content)) return ''
-      let text = '';
-      for (const part of content) {
-        if (part && part.type === 'text' && typeof part.text === 'string') text += part.text;
-      }
-      return text
-    }
-
-    /** Visible text blocks of one durable `assistant/message` event. */
-    function assistantMessageText(event) {
-      const content = event?.data?.message?.content;
-      if (!Array.isArray(content)) return ''
-      let text = '';
-      for (const part of content) {
-        if (part && part.type === 'text' && typeof part.text === 'string') text += part.text;
-      }
-      return text
-    }
 
 /**
  * Window geometry: docks, clamping, edge snapping and chip slots.
@@ -1238,8 +520,92 @@ const h = React.createElement;
       return quick === true ? `${base}\n${OFFICIAL_SELECTION_CSS}` : base
     }
 
+    /**
+     * The `--dn-*` variables every chip and form rule reads: the window
+     * elements declare them, and the composer panel declares them on itself.
+     */
+    const DN_VARS = '--dn-accent:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 78%,var(--dsw-alias-label-primary,#1a1a1a) 22%);--dn-accent-soft:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 14%,transparent);--dn-accent-line:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 38%,transparent);--dn-accent-edge:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 62%,transparent);--dn-line:var(--dsw-alias-border-l1,rgba(127,127,127,.25));--dn-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 28%,transparent);--dn-hover:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 6%,transparent);--dn-note:#8b5cf6;--dn-frame:1px';
+
+    /** Those variables for one host element; the composer panel is such a host. */
+    function varsRule(selector) {
+      return `${selector}{${DN_VARS}}`
+    }
+
+/**
+ * The chip row and the quick-input form. The window row and the input bar's
+ * panel are the same row, so they share one stylesheet; the host element must
+ * carry the `--dn-*` vars (see `varsRule`).
+ */
+    const CHIP_CSS = `
+.dsh-nudge-presets{display:flex;flex-wrap:wrap;gap:6px;position:relative}
+.dsh-nudge-presets-empty{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#8a8a8a)}
+.dsh-nudge-chip{box-sizing:border-box;height:28px;padding:0 12px;border-radius:999px;border:1px solid var(--dn-line);background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);font:inherit;font-size:12px;line-height:1;cursor:pointer;transition:background .15s ease,color .15s ease,border-color .15s ease;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-nudge-chip:hover{border-color:var(--dn-accent-line);color:var(--dsw-alias-label-primary,#1a1a1a);background:var(--dn-accent-soft)}
+.dsh-nudge-chip:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:2px}
+.dsh-nudge-chip.active{background:var(--dn-accent-soft);border-color:var(--dn-accent-line);color:var(--dn-accent);font-weight:600}
+.dsh-nudge-chip.dsh-nudge-chip-add{border-style:dashed;color:var(--dn-accent)}
+.dsh-nudge-chip.dsh-nudge-chip-edit{border-style:dashed;color:var(--dn-accent)}
+/* Turning edit mode on fills the toggle instead of bolding it: a weight
+   change would widen it and reflow the row. */
+.dsh-nudge-chip.dsh-nudge-chip-edit.active{font-weight:inherit}
+.dsh-nudge-swatch{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(15,23,42,.16)}
+/* Edit mode: a chip is a handle and a target, so the pointer owns its motion
+   and text selection stays out of the way. */
+.dsh-nudge-presets.editing .dsh-nudge-chip{touch-action:none}
+.dsh-nudge-presets.editing .dsh-nudge-chip:not(.dsh-nudge-chip-edit):not(.dsh-nudge-chip-add){cursor:grab;user-select:none}
+/* The handle sits in the pill's own left padding, so an editing chip keeps
+   the exact width of the resting chip and the row never rewraps. */
+.dsh-nudge-chip-grip{position:absolute;left:0;top:50%;margin-top:-5px;width:12px;text-align:center;font-size:10px;line-height:1;opacity:.6;pointer-events:none}
+/* The drop caret: where the dragged chip lands. It is the only thing that
+   moves while dragging — the row itself stays frozen. */
+.dsh-nudge-chip-caret{position:absolute;z-index:2;width:3px;border-radius:2px;background:var(--dn-accent);pointer-events:none;animation:dsh-nudge-caret-in .12s ease-out;transition:left .1s ease,top .1s ease,height .1s ease}
+@keyframes dsh-nudge-caret-in{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-caret{animation:none;transition:none}}
+.dsh-nudge-chip.dsh-nudge-chip-drag{position:relative;z-index:1;will-change:transform}
+.dsh-nudge-chip.dsh-nudge-chip-drag.dragging{z-index:3;cursor:grabbing;border-color:var(--dn-accent-line);background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 22px -10px rgba(15,23,42,.55)}
+.dsh-nudge-chip.dsh-nudge-chip-drag.editing{border-color:var(--dn-accent-line);background:var(--dn-accent-soft);color:var(--dn-accent)}
+
+/* A resting chip: the name alone in one pill. A click writes it into the
+   draft; a hold writes it and sends. */
+.dsh-nudge-chip-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:0 12px;-webkit-appearance:none;appearance:none}
+.dsh-nudge-chip-pill .dsh-nudge-chip-label{position:relative;z-index:1;flex:0 1 auto;min-width:0;max-width:4.6em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+/* Charging: a held press fills the pill from the left, and a release before
+   the end empties it again. The fill sits under the label and is clipped by
+   the pill's own rounded box. */
+.dsh-nudge-chip-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dn-accent-soft);pointer-events:none;transition:width .12s ease}
+.dsh-nudge-chip-pill[data-charging='1'] .dsh-nudge-chip-fill,.dsh-nudge-bar-item[data-charging='1'] .dsh-nudge-chip-fill{animation:dsh-nudge-charge ${CHIP_HOLD_MS}ms linear forwards}
+@keyframes dsh-nudge-charge{to{width:100%}}
+@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-fill{transition:none}}
+.dsh-nudge-quick-add{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
+.dsh-nudge-quick-add-field{display:flex;flex-direction:column;gap:4px}
+.dsh-nudge-quick-add input,.dsh-nudge-quick-add textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
+.dsh-nudge-quick-add input{height:30px}
+.dsh-nudge-quick-add textarea{min-height:64px;max-height:132px;line-height:1.5;resize:none;overflow-y:auto}
+.dsh-nudge-quick-add input:focus,.dsh-nudge-quick-add textarea:focus{border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
+/* The in-window editor for one quick input: the add form's shape, its own
+   class so the add block keeps one meaning per selector. */
+.dsh-nudge-quick-edit{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
+.dsh-nudge-quick-edit input,.dsh-nudge-quick-edit textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
+.dsh-nudge-quick-edit input{height:30px}
+.dsh-nudge-quick-edit textarea{min-height:64px;max-height:132px;line-height:1.5;resize:none;overflow-y:auto}
+.dsh-nudge-quick-edit input:focus,.dsh-nudge-quick-edit textarea:focus{border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
+/* The quick-input form: the window's add/edit forms and the composer panel's
+   form are the same form, so they share these rules. */
+.dsh-nudge-field-label{font-size:11px;font-weight:600;letter-spacing:.4px;color:var(--dsw-alias-label-secondary,#6a6a76)}
+.dsh-nudge-annotation-actions{display:flex;justify-content:flex-end;gap:8px}
+.dsh-nudge-btn{height:30px;padding:0 12px;border:1px solid var(--dn-line);border-radius:9px;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
+.dsh-nudge-btn:hover{background:var(--dn-hover)}
+.dsh-nudge-btn.primary{background:var(--dn-accent);border-color:transparent;color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:600}
+.dsh-nudge-btn.primary:hover{filter:brightness(1.05);background:var(--dn-accent)}
+.dsh-nudge-btn.danger{color:var(--dsw-alias-state-error-primary,#c8433c);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 28%,transparent)}
+.dsh-nudge-btn.danger:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 10%,transparent)}
+.dsh-nudge-btn.icon{width:30px;padding:0;font-size:13px;line-height:1}
+.dsh-nudge-btn:disabled{opacity:.4;cursor:default}
+.dsh-nudge-btn:disabled:hover{background:transparent}
+.dsh-nudge-settings-error{color:var(--dsw-alias-state-error-primary,#c8433c);font-size:12px;line-height:1.5}
+`;
     const CSS = `
-.dsh-nudge-card,.dsh-nudge-pill,.dsh-nudge-settings,.dsh-nudge-popup{--dn-accent:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 78%,var(--dsw-alias-label-primary,#1a1a1a) 22%);--dn-accent-soft:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 14%,transparent);--dn-accent-line:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 38%,transparent);--dn-accent-edge:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 62%,transparent);--dn-line:var(--dsw-alias-border-l1,rgba(127,127,127,.25));--dn-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 28%,transparent);--dn-hover:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 6%,transparent);--dn-note:#8b5cf6;--dn-frame:1px}
+.dsh-nudge-card,.dsh-nudge-pill,.dsh-nudge-settings,.dsh-nudge-popup{${DN_VARS}}
 .dsh-nudge-card{position:fixed;z-index:${Z_INDEX};width:min(304px,calc(100vw - 24px));display:flex;flex-direction:column;border-radius:16px;border:var(--dn-frame) solid var(--dn-accent-edge);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);box-shadow:0 1px 2px rgba(15,23,42,.04),0 18px 44px -22px rgba(15,23,42,.3);font:13px/1.55 ui-sans-serif,system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;pointer-events:auto;animation:dsh-nudge-in .18s ease-out}
 @keyframes dsh-nudge-in{from{opacity:0;transform:translateY(-5px) scale(.985)}to{opacity:1;transform:none}}
 .dsh-nudge-title{display:flex;align-items:center;gap:8px;padding:12px 12px 10px 14px;cursor:grab;user-select:none;touch-action:none;border-bottom:1px solid var(--dn-line)}
@@ -1272,56 +638,7 @@ const h = React.createElement;
 .dsh-nudge-field{display:flex;flex-direction:column;gap:7px;min-width:0}
 .dsh-nudge-field-inline{flex-direction:row;align-items:center;gap:10px}
 .dsh-nudge-field-inline .dsh-nudge-field-label{flex:0 0 auto}
-.dsh-nudge-field-label{font-size:11px;font-weight:600;letter-spacing:.4px;color:var(--dsw-alias-label-secondary,#6a6a76)}
-.dsh-nudge-presets{display:flex;flex-wrap:wrap;gap:6px;position:relative}
-.dsh-nudge-presets-empty{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#8a8a8a)}
-.dsh-nudge-chip{height:28px;padding:0 12px;border-radius:999px;border:1px solid var(--dn-line);background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);font:inherit;font-size:12px;line-height:1;cursor:pointer;transition:background .15s ease,color .15s ease,border-color .15s ease;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-nudge-chip:hover{border-color:var(--dn-accent-line);color:var(--dsw-alias-label-primary,#1a1a1a);background:var(--dn-accent-soft)}
-.dsh-nudge-chip:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:2px}
-.dsh-nudge-chip.active{background:var(--dn-accent-soft);border-color:var(--dn-accent-line);color:var(--dn-accent);font-weight:600}
-.dsh-nudge-chip.dsh-nudge-chip-add{border-style:dashed;color:var(--dn-accent)}
-.dsh-nudge-chip.dsh-nudge-chip-edit{border-style:dashed;color:var(--dn-accent)}
-.dsh-nudge-swatch{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(15,23,42,.16)}
-/* Edit mode: a chip is a handle and a target, so the pointer owns its motion
-   and text selection stays out of the way. */
-.dsh-nudge-presets.editing .dsh-nudge-chip{touch-action:none}
-.dsh-nudge-presets.editing .dsh-nudge-chip:not(.dsh-nudge-chip-edit):not(.dsh-nudge-chip-add){cursor:grab;user-select:none}
-.dsh-nudge-chip-grip{display:inline-block;margin-right:4px;font-size:10px;line-height:1;opacity:.6;pointer-events:none}
-/* The drop caret: where the dragged chip lands. It is the only thing that
-   moves while dragging — the row itself stays frozen. */
-.dsh-nudge-chip-caret{position:absolute;z-index:2;width:3px;border-radius:2px;background:var(--dn-accent);pointer-events:none;animation:dsh-nudge-caret-in .12s ease-out;transition:left .1s ease,top .1s ease,height .1s ease}
-@keyframes dsh-nudge-caret-in{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-caret{animation:none;transition:none}}
-.dsh-nudge-chip.dsh-nudge-chip-drag{position:relative;z-index:1;will-change:transform}
-.dsh-nudge-chip.dsh-nudge-chip-drag.dragging{z-index:3;cursor:grabbing;border-color:var(--dn-accent-line);background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 22px -10px rgba(15,23,42,.55)}
-.dsh-nudge-chip.dsh-nudge-chip-drag.editing{border-color:var(--dn-accent-line);background:var(--dn-accent-soft);color:var(--dn-accent)}
-
-/* A resting chip: the name alone, two halves that show their glyphs on hover. */
-.dsh-nudge-chip-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:0 16px}
-.dsh-nudge-chip-pill .dsh-nudge-chip-label{flex:0 1 auto;min-width:0;max-width:4.6em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
-.dsh-nudge-chip-side{position:absolute;top:1px;bottom:1px;width:calc(50% - 1px);padding:0;border:0;border-radius:999px;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer;transition:background .11s ease}
-.dsh-nudge-chip-side.l{left:1px}
-.dsh-nudge-chip-side.r{right:1px}
-.dsh-nudge-chip-side:hover{background:rgba(15,23,42,.07)}
-.dsh-nudge-chip-side:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:-1px}
-.dsh-nudge-chip-ico{position:absolute;top:50%;margin-top:-5px;width:10px;height:10px;color:var(--dsw-alias-label-secondary,#5a5a66);opacity:0;transform:scale(.7);pointer-events:none;transition:opacity .11s ease,transform .15s cubic-bezier(.16,1,.3,1)}
-.dsh-nudge-chip-ico.l{left:3px}
-.dsh-nudge-chip-ico.r{right:3px}
-.dsh-nudge-chip:hover .dsh-nudge-chip-ico,.dsh-nudge-chip:focus-within .dsh-nudge-chip-ico{opacity:1;transform:none;color:var(--dsw-alias-label-primary,#1a1a1a)}
-@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-ico{transition:none;transform:none}}
-.dsh-nudge-quick-add{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
-.dsh-nudge-quick-add-field{display:flex;flex-direction:column;gap:4px}
-.dsh-nudge-quick-add input,.dsh-nudge-quick-add textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
-.dsh-nudge-quick-add input{height:30px}
-.dsh-nudge-quick-add textarea{min-height:64px;max-height:132px;line-height:1.5;resize:none;overflow-y:auto}
-.dsh-nudge-quick-add input:focus,.dsh-nudge-quick-add textarea:focus{border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
-/* The in-window editor for one quick input: the add form's shape, its own
-   class so the add block keeps one meaning per selector. */
-.dsh-nudge-quick-edit{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
-.dsh-nudge-quick-edit input,.dsh-nudge-quick-edit textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
-.dsh-nudge-quick-edit input{height:30px}
-.dsh-nudge-quick-edit textarea{min-height:64px;max-height:132px;line-height:1.5;resize:none;overflow-y:auto}
-.dsh-nudge-quick-edit input:focus,.dsh-nudge-quick-edit textarea:focus{border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
+${CHIP_CSS}
 .dsh-nudge-ask{height:38px;border:0;border-radius:11px;cursor:pointer;font:inherit;font-size:13px;font-weight:600;letter-spacing:.2px;color:var(--dsw-alias-label-primary-inverted,#fff);background:var(--dn-accent);box-shadow:0 8px 20px -10px color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 55%,transparent);transition:filter .15s ease,transform .1s ease,box-shadow .15s ease}
 .dsh-nudge-ask:hover{filter:brightness(1.05);box-shadow:0 10px 24px -10px color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 65%,transparent)}
 .dsh-nudge-ask:active{transform:translateY(1px)}
@@ -1383,9 +700,7 @@ const h = React.createElement;
 .dsh-nudge-popup-row .dsh-nudge-edit-delete:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 10%,transparent)}
 .dsh-nudge-annotation-input{width:100%;box-sizing:border-box;min-height:34px;field-sizing:content;max-height:132px;resize:none;overflow-y:auto;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:13px;line-height:20px;padding:7px 10px}
 .dsh-nudge-annotation-input:disabled{opacity:.6;cursor:not-allowed}
-.dsh-nudge-btn:disabled{opacity:.45;cursor:default}
 .dsh-nudge-annotation-input:focus{outline:none;border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
-.dsh-nudge-annotation-actions{display:flex;justify-content:flex-end;gap:8px}
 .dsh-nudge-annotations-count{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dn-accent-soft);color:var(--dn-accent);font-size:10px;line-height:16px;text-align:center}
 /* One fixed-height tray: rows scroll inside it, so adding a note never grows
    the floating window. The guide line and the action row keep their own rows. */
@@ -1584,15 +899,6 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
 .dsh-nudge-tip-draft textarea{width:100%;box-sizing:border-box;min-height:64px;max-height:min(240px,32vh);overflow-y:auto;border:1px solid var(--dn-line);border-radius:9px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;line-height:1.55;padding:8px 10px;transition:border-color .15s ease,box-shadow .15s ease}
 .dsh-nudge-tip-draft textarea:focus{outline:none;border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
 .dsh-nudge-tip-draft .dsh-nudge-btn{align-self:flex-start}
-.dsh-nudge-btn{height:30px;padding:0 12px;border:1px solid var(--dn-line);border-radius:9px;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
-.dsh-nudge-btn:hover{background:var(--dn-hover)}
-.dsh-nudge-btn.primary{background:var(--dn-accent);border-color:transparent;color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:600}
-.dsh-nudge-btn.primary:hover{filter:brightness(1.05);background:var(--dn-accent)}
-.dsh-nudge-btn.danger{color:var(--dsw-alias-state-error-primary,#c8433c);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 28%,transparent)}
-.dsh-nudge-btn.danger:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 10%,transparent)}
-.dsh-nudge-btn.icon{width:30px;padding:0;font-size:13px;line-height:1}
-.dsh-nudge-btn:disabled{opacity:.4;cursor:default}
-.dsh-nudge-btn:disabled:hover{background:transparent}
 .dsh-nudge-settings-group,.dsh-nudge-stats-group{display:flex;flex-direction:column;gap:7px;padding:12px;border-radius:12px;border:1px solid var(--dn-line);background:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 3%,transparent)}
 /* A setting that is one control wide enough to sit on a single row: label on
    the left, its choices on the right, no separate description line. */
@@ -1602,7 +908,6 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
 /* The stats board is the page's hero: slightly raised, and a container so the
    chart/ranking split only kicks in when the panel is actually wide enough. */
 .dsh-nudge-stats-group{container-type:inline-size;container-name:dsh-nudge-stats;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 1px 2px rgba(15,23,42,.04)}
-.dsh-nudge-settings-error{color:var(--dsw-alias-state-error-primary,#c8433c);font-size:12px;line-height:1.5}
 .dsh-nudge-tip{position:fixed;z-index:${Z_INDEX + 2};box-sizing:border-box;padding:7px 10px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 92%,#000);color:#fff;font:12px/1.45 ui-sans-serif,system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 10px 26px -8px rgba(15,23,42,.45);pointer-events:none;animation:dsh-nudge-tip-in .12s ease-out}
 @keyframes dsh-nudge-tip-in{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
 .dsh-nudge-tip-head{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
@@ -1611,6 +916,1911 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
 .dsh-nudge-tip-hint{margin-top:2px;font-size:11px;line-height:1.5;opacity:.78}
 @media (prefers-reduced-motion:reduce){.dsh-nudge-tip{animation:none}}
 `.trim();
+
+/**
+ * The floating window's leaf parts: cards, the note tray and the quick-input form.
+ *
+ * Every component here is a pure function of its props (and the `t` it is
+ * handed); the runtime arrives as callbacks, so these can be read and changed
+ * without knowing what else the window holds.
+ *
+ * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
+ */
+
+      /** Keep the caret where it is: clicks on the window must not steal focus. */
+      function keepFocus(event) {
+        event.preventDefault();
+      }
+
+      /**
+       * The shell both annotation cards share: the floating box and the dialog
+       * semantics. Escape in the field leaves, so the card carries no close
+       * button; the bodies differ, the frame does not.
+       */
+      function popupFrame(props) {
+        const { t } = props;
+        return h(
+          'div',
+          {
+            key: props.key,
+            className: props.className ? `dsh-nudge-popup ${props.className}` : 'dsh-nudge-popup',
+            style: props.style,
+            role: 'dialog',
+            'aria-label': t('annotationsTitle'),
+          },
+          ...(props.children ?? []),
+        )
+      }
+
+      /**
+       * The note field both cards share: Enter saves, Shift+Enter keeps typing,
+       * Escape leaves, and typing never re-reads the page selection.
+       */
+      function noteField(props) {
+        const { t } = props;
+        return h('textarea', {
+          key: 'note',
+          ref: props.inputRef,
+          rows: props.rows,
+          className: props.className,
+          value: props.value,
+          placeholder: t('annotationPlaceholder'),
+          'aria-label': t('annotationPlaceholder'),
+          onChange: (event) => props.onChange(event.target.value),
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+              event.preventDefault();
+              props.onSubmit();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              props.onDismiss();
+            }
+          },
+        })
+      }
+
+      /** Copy the captured passage; the icon reports the result in place. */
+      const copyIcon = h(
+        'svg',
+        { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('rect', {
+          x: 5.4,
+          y: 5.4,
+          width: 7.4,
+          height: 7.4,
+          rx: 1.6,
+          stroke: 'currentColor',
+          strokeWidth: 1.3,
+        }),
+        h('path', {
+          d: 'M10.6 5.4V4.2A1.6 1.6 0 0 0 9 2.6H4.2A1.6 1.6 0 0 0 2.6 4.2V9c0 .9.7 1.6 1.6 1.6h1.2',
+          stroke: 'currentColor',
+          strokeWidth: 1.3,
+          strokeLinecap: 'round',
+        }),
+      );
+      const copiedIcon = h(
+        'svg',
+        { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', {
+          d: 'm3.4 8.4 3 3 6.2-6.4',
+          stroke: 'currentColor',
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }),
+      );
+      const copyFailedIcon = h(
+        'svg',
+        { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', {
+          d: 'M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2',
+          stroke: 'currentColor',
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+        }),
+      );
+
+      /**
+       * The selection card: the note field (with the copy icon on its right),
+       * then the answer shortcut and the two verdicts. The verdicts carry a
+       * glyph so the two stay apart without relying on colour alone.
+       *
+       * The shortcut switches with the field: with words typed in it, the card
+       * is being used to ask something, so the same button commits those words
+       * as an ordinary note; only an empty field marks the selection as the
+       * answer. One button, because the two outcomes never apply at once.
+       *
+       * It deliberately does not repeat the quoted passage; the highlight is
+       * where the passage lives.
+       */
+      function CaptureCard(props) {
+        const { t } = props;
+        const copy = props.copy ?? '';
+        const typed = typeof props.note === 'string' && props.note.trim() !== '';
+        return popupFrame({
+          key: props.key,
+          t,
+          style: props.style,
+          children: [
+            h(
+              'div',
+              { key: 'field', className: 'dsh-nudge-popup-field' },
+              noteField({
+                t,
+                inputRef: props.inputRef,
+                rows: 1,
+                className: 'dsh-nudge-annotation-input',
+                value: props.note,
+                onChange: props.onNote,
+                onSubmit: props.onSubmit,
+                onDismiss: props.onDismiss,
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-nudge-popup-copy',
+                  title: copy === 'done' ? t('copiedShort') : copy === 'failed' ? t('copyFailedShort') : t('copyHint'),
+                  'aria-label': t('copyHint'),
+                  'data-copied': copy === '' ? undefined : copy,
+                  onClick: props.onCopy,
+                },
+                copy === 'done' ? copiedIcon : copy === 'failed' ? copyFailedIcon : copyIcon,
+              ),
+            ),
+            h(
+              'div',
+              { key: 'actions', className: 'dsh-nudge-popup-row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-nudge-popup-answer',
+                  title: typed ? `${t('addAnnotation')} (Enter)` : t('asAnswerHint'),
+                  'aria-label': typed ? `${t('addAnnotation')} (Enter)` : t('asAnswerHint'),
+                  onClick: typed ? props.onSubmit : props.onAnswer,
+                },
+                typed ? t('addAnnotation') : t('asAnswer'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-nudge-popup-agree',
+                  title: t('agreeHint'),
+                  'aria-label': t('agreeHint'),
+                  onClick: props.onAgree,
+                },
+                h('span', { key: 'sym', className: 'dsh-nudge-popup-sym', 'aria-hidden': true }, '✓'),
+                t('agree'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-nudge-popup-disagree',
+                  title: t('disagreeHint'),
+                  'aria-label': t('disagreeHint'),
+                  onClick: props.onDisagree,
+                },
+                h('span', { key: 'sym', className: 'dsh-nudge-popup-sym', 'aria-hidden': true }, '✕'),
+                t('disagree'),
+              ),
+            ),
+          ],
+        })
+      }
+
+      /**
+       * The in-place editor for one collected note, hung off the passage (or
+       * tray row) that was clicked. It owns the edit, so the window never has
+       * to unfold or grow for it.
+       *
+       * Its body is the capture card's, with the stored note already in the
+       * field: one field, one filled commit, nothing else. The passage is not
+       * repeated — the highlight is the passage, exactly as on the capture
+       * card — and no key legend is spelled out under the actions; Escape and a
+       * press outside still leave. Removal stays, but at the far end of the row
+       * so it is never the button beside 保存.
+       */
+      function EditCard(props) {
+        const { t } = props;
+        return popupFrame({
+          key: props.key,
+          t,
+          style: props.style,
+          className: 'dsh-nudge-edit-popup',
+          children: [
+            noteField({
+              t,
+              inputRef: props.inputRef,
+              rows: 2,
+              className: 'dsh-nudge-annotation-input dsh-nudge-edit-input',
+              value: props.note,
+              onChange: props.onNote,
+              onSubmit: props.onSubmit,
+              onDismiss: props.onDismiss,
+            }),
+            h(
+              'div',
+              { key: 'actions', className: 'dsh-nudge-popup-row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-nudge-popup-save',
+                  title: t('saveAnnotation'),
+                  onClick: props.onSubmit,
+                },
+                t('saveAnnotation'),
+              ),
+              h(
+                'button',
+                { type: 'button', className: 'dsh-nudge-edit-delete', onClick: props.onDelete },
+                t('deleteAnnotation'),
+              ),
+            ),
+          ],
+        })
+      }
+
+      /**
+       * The in-window form that adds or edits one quick input: title, body and
+       * the two actions. Both callers differ only in which fields they bind and
+       * which class names the form wears, so the shape is written once.
+       */
+      function quickInputForm(props) {
+        const { t } = props;
+        const onKeyDown = (kind) => (event) => {
+          if (event.isComposing) return
+          if (event.key === 'Enter' && (kind === 'single' || event.metaKey === true || event.ctrlKey === true)) {
+            event.preventDefault();
+            props.onSubmit();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            props.onCancel();
+          }
+        };
+        return h(
+          'div',
+          { key: props.key, className: props.className },
+          h(
+            'div',
+            { className: 'dsh-nudge-quick-add-head' },
+            h('span', { className: 'dsh-nudge-field-label' }, props.head),
+          ),
+          h(
+            'label',
+            { className: 'dsh-nudge-quick-add-field' },
+            h('span', { className: 'dsh-nudge-field-label' }, t('quickAddTitle')),
+            h('input', {
+              ref: props.inputRef,
+              type: 'text',
+              value: props.label,
+              placeholder: t('quickAddTitle'),
+              onChange: (event) => props.onLabel(event.target.value),
+              onKeyDown: onKeyDown('single'),
+            }),
+          ),
+          h(
+            'label',
+            { className: 'dsh-nudge-quick-add-field' },
+            h('span', { className: 'dsh-nudge-field-label' }, t('quickAddBody')),
+            h('textarea', {
+              rows: 3,
+              value: props.text,
+              placeholder: t('quickAddBody'),
+              onChange: (event) => props.onText(event.target.value),
+              onKeyDown: onKeyDown('multiline'),
+            }),
+          ),
+          props.error ? h('div', { className: 'dsh-nudge-settings-error', role: 'alert' }, props.error) : null,
+          h(
+            'div',
+            { className: 'dsh-nudge-annotation-actions' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-nudge-btn',
+                onMouseDown: keepFocus,
+                onPointerDown: keepFocus,
+                onClick: props.onCancel,
+              },
+              t('cancelPreset'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-nudge-btn primary',
+                onMouseDown: keepFocus,
+                onPointerDown: keepFocus,
+                onClick: props.onSubmit,
+              },
+              t('savePreset'),
+            ),
+          ),
+        )
+      }
+
+      /**
+       * The note tray: one fixed-height list, the guide line and the two write
+       * actions. The fixed height is the point — a note landing must not resize
+       * the window — so the hint and the actions stay mounted when empty.
+       */
+      function AnnotationTray(props) {
+        const { t } = props;
+        const rows =
+          props.annotations.length === 0
+            ? [
+                h(
+                  'div',
+                  {
+                    key: 'annotation-empty',
+                    className: 'dsh-nudge-annotation-hint dsh-nudge-annotation-empty',
+                  },
+                  props.quick ? t('annotationsHint') : t('annotationsOffHint'),
+                ),
+              ]
+            : props.annotations.map((item) =>
+                h(
+                  'div',
+                  { key: item.id, className: 'dsh-nudge-annotation-item' },
+                  h(
+                    'div',
+                    { className: 'dsh-nudge-annotation-item-head' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-nudge-annotation-open',
+                        onClick: (event) =>
+                          props.onOpen(item.id, event?.currentTarget?.getBoundingClientRect?.()),
+                      },
+                      h('span', { className: 'dsh-nudge-annotation-quote', title: item.quote }, item.quote),
+                      item.note !== '' ? h('span', { className: 'dsh-nudge-annotation-note' }, item.note) : null,
+                      item.written === true
+                        ? h('span', { className: 'dsh-nudge-annotation-written' }, t('writtenTag'))
+                        : null,
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-nudge-annotation-remove',
+                        title: t('deleteAnnotation'),
+                        'aria-label': t('deleteAnnotation'),
+                        onClick: () => props.onRemove(item.id),
+                      },
+                      '×',
+                    ),
+                  ),
+                ),
+              );
+        return h(
+          'div',
+          { className: 'dsh-nudge-module-body' },
+          h(
+            'div',
+            { key: 'annotation-tray', className: 'dsh-nudge-annotation-tray' },
+            h(
+              'div',
+              { key: 'annotation-list', className: 'dsh-nudge-annotation-list', ref: props.listRef },
+              ...rows,
+            ),
+            // Always mounted: the guidance line keeps its height when the first
+            // note arrives, so nothing below it moves.
+            h(
+              'div',
+              {
+                key: 'annotation-hint',
+                className: 'dsh-nudge-annotation-hint dsh-nudge-annotation-guide',
+              },
+              // Only a painted mark can be clicked, so the hint waits for the
+              // quick-notes switch.
+              props.annotations.length > 0 && props.quick ? t('highlightHint') : '',
+            ),
+            // Always mounted too; both buttons simply have nothing to do until a
+            // note is waiting.
+            h(
+              'div',
+              { key: 'annotation-actions', className: 'dsh-nudge-annotation-actions' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-nudge-btn',
+                  disabled: props.pendingNotes === 0,
+                  onClick: props.onWrite,
+                },
+                t('writeAnnotations'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-nudge-btn primary',
+                  disabled: props.pendingNotes === 0,
+                  onClick: props.onSend,
+                },
+                t('sendAnnotations'),
+              ),
+            ),
+          ),
+        )
+      }
+
+/**
+ * The in-window prompt row: the chips, the drag geometry and the settle motion.
+ *
+ * The row is a pure function of its props; the drag helpers are pure functions
+ * of the nodes and boxes their caller passes in.
+ *
+ * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
+ */
+
+      /** Whether this browser wants the chip motion (reduced motion users do not). */
+      function chipMotionOn() {
+        try {
+          if (typeof window === 'undefined') return false
+          return window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches !== true
+        } catch {
+          return false
+        }
+      }
+
+      /**
+       * Every chip's box in view coordinates, measured from its layout
+       * (`offsetLeft`/`offsetTop`) rather than its painted rect: a chip that is
+       * still sliding from the previous reorder must not skew the next one.
+       */
+      function chipRowBoxes(row) {
+        if (row === null || row === undefined) return []
+        let base = null;
+        try {
+          base = typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
+        } catch {
+          base = null;
+        }
+        if (base === null) return []
+        const boxes = [];
+        const children = row.children ?? [];
+        for (let index = 0; index < children.length; index += 1) {
+          const node = children[index];
+          const id = node?.dataset?.presetId;
+          if (typeof id !== 'string' || id === '') continue
+          boxes.push({
+            id,
+            node,
+            left: base.left + node.offsetLeft,
+            top: base.top + node.offsetTop,
+            width: node.offsetWidth,
+            height: node.offsetHeight,
+          });
+        }
+        return boxes
+      }
+
+      /**
+       * How far one chip has to travel for its box to land in the new slot:
+       * the layout delta, plus any offset still painted from an earlier pass.
+       */
+      function chipShiftOf(prev, box, axis) {
+        const delta = prev[axis] - box[axis];
+        let painted = box[axis];
+        try {
+          const rect = typeof box.node?.getBoundingClientRect === 'function' ? box.node.getBoundingClientRect() : null;
+          if (rect !== null) painted = rect[axis];
+        } catch {
+          painted = box[axis];
+        }
+        return Math.round(delta + (painted - box[axis]))
+      }
+
+      /** Put the dragged chip under the pointer, whatever slot its layout took. */
+      function paintChipUnderPointer(drag, row) {
+        const node = drag?.node;
+        if (row === null || row === undefined || node === undefined || node === null) return
+        let base = null;
+        try {
+          base = typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
+        } catch {
+          base = null;
+        }
+        if (base === null) return
+        const left = base.left + node.offsetLeft;
+        const top = base.top + node.offsetTop;
+        node.style.transform = `translate(${Math.round(drag.lastX - drag.grabX - left)}px, ${Math.round(
+          drag.lastY - drag.grabY - top,
+        )}px)`;
+      }
+
+      /**
+       * The insertion point the pointer points at, counted against the boxes
+       * frozen at the start of the drag. The row does not move while dragging,
+       * so the same pointer position always yields the same slot.
+       */
+      function chipTargetAt(drag) {
+        return chipSlotAt(drag.boxes ?? [], drag.id, drag.lastX, drag.lastY)
+      }
+
+      /** The caret that shows the slot above, drawn on the frozen boxes. */
+      function chipCaretAt(drag, index, row) {
+        if (row === null || row === undefined || drag === null) return null
+        const rest = (drag.boxes ?? []).filter((box) => box.id !== drag.id);
+        if (rest.length === 0) return null
+        let base = null;
+        try {
+          base = typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
+        } catch {
+          base = null;
+        }
+        if (base === null) return null
+        const box = index < rest.length ? rest[index] : rest[rest.length - 1];
+        const left = index < rest.length ? box.left - base.left - 2 : box.left + box.width - base.left;
+        return {
+          left: `${Math.round(left)}px`,
+          top: `${Math.round(box.top - base.top)}px`,
+          height: `${Math.round(box.height)}px`,
+        }
+      }
+
+      /**
+       * The drag one press on a chip starts, or null when the press is not one.
+       * The row's boxes are read once, when the press becomes a drag, so a later
+       * reorder cannot move the slot under a still pointer.
+       */
+      function chipDragFrom(event, presetId) {
+        if (event === undefined || event === null) return null
+        if (event.button !== undefined && event.button !== 0) return null
+        if (typeof event.clientX !== 'number' || typeof event.clientY !== 'number') return null
+        const node = event.currentTarget;
+        if (node === undefined || node === null) return null
+        if (typeof node.setPointerCapture === 'function' && event.pointerId !== undefined) {
+          try {
+            node.setPointerCapture(event.pointerId);
+          } catch {
+            /* capture is best effort */
+          }
+        }
+        let rect = null;
+        try {
+          rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+        } catch {
+          rect = null;
+        }
+        return {
+          id: presetId,
+          node,
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          lastX: event.clientX,
+          lastY: event.clientY,
+          grabX: rect === null ? 0 : event.clientX - rect.left,
+          grabY: rect === null ? 0 : event.clientY - rect.top,
+          moved: false,
+          /** The row's boxes, read once: the drag is decided against them. */
+          boxes: null,
+          /** Insertion point among the other chips, or null before the first move. */
+          target: null,
+        }
+      }
+
+      /** Let a dropped chip slide from under the pointer back into its slot. */
+      function settleChipNode(node) {
+        if (node === undefined || node === null) return
+        let from = '';
+        try {
+          from = typeof window === 'undefined' ? '' : window.getComputedStyle(node).transform;
+        } catch {
+          from = '';
+        }
+        node.style.transform = '';
+        if (from === '' || from === 'none' || chipMotionOn() !== true) return
+        if (typeof node.animate !== 'function') return
+        try {
+          node.animate([{ transform: from }, { transform: 'none' }], {
+            duration: CHIP_SETTLE_MS,
+            easing: 'ease-out',
+          });
+        } catch {
+          /* the motion is decoration */
+        }
+      }
+
+      /**
+       * One chip is one control: a click writes the prompt into the draft, a
+       * hold writes it and sends. The two halves this replaced split every
+       * press into a coin toss, and the wrong side sent work the user meant
+       * only to stage.
+       */
+      function chipPress(preset, props) {
+        /** The press in flight: its timer and the node that must swallow the click. */
+        let hold = null;
+        /** Drop the charging flag wherever it was raised. */
+        const uncharge = (node) => {
+          if (node !== null && node !== undefined && node.dataset !== undefined) delete node.dataset.charging;
+        };
+        const stop = () => {
+          if (hold === null) return
+          clearTimeout(hold.timer);
+          uncharge(hold.node);
+          hold = null;
+        };
+        return {
+          // Keeping the press from moving focus keeps the caret and the native
+          // selection in the composer while the click lands.
+          onMouseDown: keepFocus,
+          onPointerDown: (event) => {
+            stop();
+            const node = event?.currentTarget ?? null;
+            // The pill fills from the left while the press is held; the CSS
+            // animation runs for exactly the hold window.
+            if (node !== null && node.dataset !== undefined) node.dataset.charging = '1';
+            hold = {
+              node,
+              timer: setTimeout(() => {
+                hold = null;
+                uncharge(node);
+                // The release still fires a click; mark the node so that click
+                // is not a second write on top of the send.
+                if (node !== null && node.dataset !== undefined) node.dataset.chipHeld = '1';
+                props.onSend(preset.id);
+              }, CHIP_HOLD_MS),
+            };
+          },
+          onPointerUp: stop,
+          onPointerCancel: stop,
+          onPointerLeave: stop,
+          onClick: (event) => {
+            const node = event?.currentTarget;
+            if (node !== null && node !== undefined && node.dataset?.chipHeld === '1') {
+              delete node.dataset.chipHeld;
+              return
+            }
+            props.onWrite(preset.id);
+          },
+          // The keyboard does what the pointer does: Enter writes, Ctrl/⌘+Enter
+          // writes and sends.
+          onKeyDown: (event) => {
+            if (event?.key !== 'Enter' && event?.key !== ' ') return
+            event.preventDefault();
+            if (event.ctrlKey === true || event.metaKey === true) props.onSend(preset.id);
+            else props.onWrite(preset.id);
+          },
+        }
+      }
+
+      /**
+       * A resting chip: one pill carrying the name. A click writes the prompt
+       * into the draft; holding it writes and sends. The pill never changes
+       * size, so the row never moves.
+       */
+      function chipPill(preset, active, t, props) {
+        return h(
+          'button',
+          {
+            key: preset.id,
+            type: 'button',
+            'data-preset-id': preset.id,
+            className: `dsh-nudge-chip dsh-nudge-chip-pill${active ? ' active' : ''}`,
+            title: `${preset.label}\n${preset.text}\n${t('chipPressHint')}`,
+            ...chipPress(preset, props),
+          },
+          h('span', { key: 'fill', className: 'dsh-nudge-chip-fill', 'aria-hidden': 'true' }),
+          h('span', { key: 'label', className: 'dsh-nudge-chip-label' }, preset.label),
+        )
+      }
+
+      /**
+       * The quick-input row: one chip per enabled entry, plus the add and edit
+       * chips. At rest a chip is a name with two halves that name themselves on
+       * hover. In edit mode a chip is a drag handle: a press starts a drag, a
+       * release without movement opens that entry, and Enter/left/right do the
+       * same from the keyboard. The row itself never reorders mid-drag; the drop
+       * commits once.
+       */
+      /**
+       * The drag state machine behind one chip row. The window row and the
+       * composer panel each own their refs and state; the measuring, painting
+       * and settling passes are shared here so the two rows behave the same.
+       *
+       * @param {any} runtime - the window runtime.
+       * @param {any[]} presets - the prompts this row renders, in row order.
+       * @param {boolean} editing - whether the row is in its drag/edit mode.
+       * @returns {any} the row ref, the caret style and the four handlers.
+       */
+      function useChipRow(runtime, presets, editing, from = 'window') {
+        const rowRef = React.useRef(null);
+        const dragRef = React.useRef(null);
+        const flipRef = React.useRef(null);
+        const settleRef = React.useRef(null);
+        const [dropIndex, setDropIndex] = React.useState(null);
+        const orderKey = presets.map((preset) => preset.id).join('|');
+        const useLayoutFocus = React.useLayoutEffect ?? React.useEffect;
+
+        /** The row's boxes; the drag is judged against the copy frozen at its start. */
+        function layout() {
+          return chipRowBoxes(rowRef.current)
+        }
+
+        // The row is frozen for the whole drag: nothing reorders until the drop, so
+        // a long chip can no longer change the wrapping under the pointer and flip
+        // the target slot back and forth. What is left is the drop itself — the
+        // row takes its new order in one commit, and this pass animates it: the
+        // displaced chips from the boxes they had, the dropped chip from wherever
+        // the pointer left it.
+        useLayoutFocus(() => {
+          const before = flipRef.current;
+          flipRef.current = null;
+          const settle = settleRef.current;
+          settleRef.current = null;
+          const dropped = settle === null ? null : settle.node;
+          if (before !== null && chipMotionOn()) {
+            for (const box of layout()) {
+              if (box.node === dropped) continue
+              const prev = before.get(box.id);
+              if (prev === undefined) continue
+              const dx = chipShiftOf(prev, box, 'left');
+              const dy = chipShiftOf(prev, box, 'top');
+              if (dx === 0 && dy === 0) continue
+              if (typeof box.node?.animate !== 'function') continue
+              try {
+                box.node.animate(
+                  [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+                  { duration: CHIP_SHIFT_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
+                );
+              } catch {
+                /* the motion is decoration */
+              }
+            }
+          }
+          if (settle !== null && chipMotionOn() && typeof settle.node?.animate === 'function') {
+            const box = layout().find((item) => item.node === settle.node);
+            if (box !== undefined) {
+              const dx = Math.round(settle.left - box.left);
+              const dy = Math.round(settle.top - box.top);
+              if (dx !== 0 || dy !== 0) {
+                try {
+                  settle.node.animate(
+                    [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+                    { duration: CHIP_SETTLE_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
+                  );
+                } catch {
+                  /* the motion is decoration */
+                }
+              }
+            }
+          }
+          const dragging = dragRef.current;
+          if (dragging !== null && dragging.moved === true) paintChipUnderPointer(dragging, rowRef.current);
+        }, [orderKey]);
+
+        /**
+         * Which slot the pointer is pointing at, counted against the boxes frozen
+         * at the start of the drag: the row does not move while dragging, so the
+         * same pointer position always yields the same slot — that is what stops
+         * a wide chip from flipping its neighbours back and forth. The index is
+         * an insertion point among the *other* chips, which is the same thing the
+         * drop needs.
+         */
+        function updateTarget(drag) {
+          if ((drag.boxes ?? []).length < 2) return
+          const index = chipTargetAt(drag);
+          if (drag.target === index) return
+          drag.target = index;
+          setDropIndex(index);
+        }
+
+        /** Begin a press on a chip in edit mode; it becomes a drag past a few px. */
+        function begin(event, preset) {
+          if (editing !== true) return
+          const drag = chipDragFrom(event, preset.id);
+          if (drag !== null) dragRef.current = drag;
+        }
+
+        /** Follow the pointer once a press has travelled far enough to be a drag. */
+        function move(event) {
+          const drag = dragRef.current;
+          if (drag === null) return
+          if (typeof event?.clientX !== 'number' || typeof event?.clientY !== 'number') return
+          drag.lastX = event.clientX;
+          drag.lastY = event.clientY;
+          if (drag.moved !== true) {
+            if (Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY) < CHIP_DRAG_SLOP) return
+            drag.moved = true;
+            drag.boxes = layout();
+            try {
+              drag.node?.classList?.add('dragging');
+            } catch {
+              /* the lift is decoration */
+            }
+          }
+          paintChipUnderPointer(drag, rowRef.current);
+          if (drag.boxes !== null) updateTarget(drag);
+        }
+
+        /**
+         * End a press in edit mode. A press that never moved is a click: it opens
+         * that entry's editor. One that moved is a drop: the list is committed to
+         * the slot the caret was showing, and the row animates into it.
+         */
+        function end(event, openEditor) {
+          const drag = dragRef.current;
+          if (drag === null) return
+          dragRef.current = null;
+          if (typeof drag.node?.releasePointerCapture === 'function' && drag.pointerId !== undefined) {
+            try {
+              drag.node.releasePointerCapture(drag.pointerId);
+            } catch {
+              /* already released */
+            }
+          }
+          try {
+            drag.node?.classList?.remove('dragging');
+          } catch {
+            /* decoration */
+          }
+          setDropIndex(null);
+          if (drag.moved === true) {
+            drop(drag);
+            return
+          }
+          if (openEditor !== false) runtime.startNudgeEdit(drag.id, from);
+        }
+
+        /**
+         * Commit the drop. The row was frozen for the whole drag, so the boxes
+         * read at its start are still the ones the pointer was judged against:
+         * the target index is an insertion point among the *other* chips, and the
+         * same index is what the order needs. One commit here, and the layout
+         * effect animates the row into it.
+         */
+        function drop(drag) {
+          const node = drag.node;
+          let left = null;
+          let top = null;
+          try {
+            const rect = typeof node?.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+            if (rect !== null) {
+              left = rect.left;
+              top = rect.top;
+            }
+          } catch {
+            left = null;
+            top = null;
+          }
+          const rest = (drag.boxes ?? []).filter((box) => box.id !== drag.id);
+          const target = drag.target;
+          if (rest.length === 0 || target === null || target === undefined || left === null) {
+            settleChipNode(node);
+            return
+          }
+          const ids = presets.map((preset) => preset.id);
+          const current = ids.indexOf(drag.id);
+          // Dropping on the slot the chip already occupies changes nothing.
+          if (current < 0 || target === current) {
+            settleChipNode(node);
+            return
+          }
+          flipRef.current = new Map((drag.boxes ?? []).map((box) => [box.id, box]));
+          settleRef.current = { node, left, top };
+          if (node !== undefined && node !== null) node.style.transform = '';
+          const anchor = target < rest.length ? rest[target] : rest[rest.length - 1];
+          if (runtime.movePresetBeside(drag.id, anchor.id, target >= rest.length) !== true) {
+            flipRef.current = null;
+            settleRef.current = null;
+          }
+        }
+
+        const caretStyle = editing === true && dropIndex !== null ? chipCaretAt(dragRef.current, dropIndex, rowRef.current) : null;
+        return { rowRef, caretStyle, begin, move, end }
+      }
+      function ChipRow(props) {
+        const { t } = props;
+        return h(
+          'div',
+          {
+            ref: props.rowRef,
+              className: `dsh-nudge-presets${props.editing ? ' editing' : ''}`,
+              role: 'group',
+              'aria-label': t('preset'),
+            },
+            ...props.presets.map((preset) =>
+              props.editing
+                ? h(
+                    'button',
+                    {
+                      key: preset.id,
+                      type: 'button',
+                      'data-preset-id': preset.id,
+                      // The pill class keeps the box identical to the resting
+                      // chip: the row must not rewrap when edit mode opens.
+                      className: `dsh-nudge-chip dsh-nudge-chip-pill${props.activeId === preset.id ? ' active' : ''} dsh-nudge-chip-drag${
+                        props.editingId === preset.id ? ' editing' : ''
+                      }`,
+                      title: t('editChipHint'),
+                      'aria-label': `${t('editPreset')}：${preset.label}`,
+                      onMouseDown: keepFocus,
+                      onPointerDown: (event) => props.onBeginDrag(event, preset),
+                      onPointerMove: props.onMoveDrag,
+                      onPointerUp: (event) => props.onEndDrag(event, true),
+                      onPointerCancel: (event) => props.onEndDrag(event, false),
+                      // Keys do what the pointer does: Enter opens the entry,
+                      // the arrows hand it to its neighbour. A drag release
+                      // also fires a click, so the pointer path stays off
+                      // `onClick` on purpose.
+                      onKeyDown: (event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          props.onEdit(preset.id);
+                          return
+                        }
+                        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                        event.preventDefault();
+                        const live = props.presets.map((item) => item.id);
+                        const from = live.indexOf(preset.id);
+                        const to = from + (event.key === 'ArrowRight' ? 1 : -1);
+                        if (from < 0 || to < 0 || to >= live.length) return
+                        props.onMoveBeside(preset.id, live[to], event.key === 'ArrowRight');
+                      },
+                    },
+                    h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
+                    h('span', { key: 'label', className: 'dsh-nudge-chip-label' }, preset.label),
+                  )
+                : chipPill(preset, props.activeId === preset.id, t, props),
+            ),
+            props.caretStyle === null
+              ? null
+              : h('span', {
+                  key: 'drop-caret',
+                  className: 'dsh-nudge-chip-caret',
+                  style: props.caretStyle,
+                  'aria-hidden': 'true',
+                }),
+            props.presets.length === 0
+              ? h(
+                  'span',
+                  { key: 'no-presets', className: 'dsh-nudge-presets-empty' },
+                  // A filter's own empty line: the list is not empty, it is just
+                  // narrowed to nothing.
+                  props.emptyNote ?? t(props.allCount === 0 ? 'presetsEmpty' : 'presetsAllDisabled'),
+                )
+              : null,
+            // A narrowed list is results only: adding or editing would put
+            // non-matching entries back in front of the eye.
+            props.hideActions === true
+              ? null
+              : h(
+                  'button',
+                  {
+                    key: 'add-preset',
+                    type: 'button',
+                    className: 'dsh-nudge-chip dsh-nudge-chip-add',
+                    title: t('addPreset'),
+                    'aria-label': t('addPreset'),
+                    'aria-expanded': props.draftOpen,
+                    onMouseDown: keepFocus,
+                    onPointerDown: keepFocus,
+                    onClick: props.onAdd,
+                  },
+                  `＋ ${t('quickAdd')}`,
+                ),
+            props.presets.length > 0 && props.hideActions !== true
+              ? h(
+                  'button',
+                  {
+                    key: 'edit-presets',
+                    type: 'button',
+                    className: `dsh-nudge-chip dsh-nudge-chip-edit${props.editing ? ' active' : ''}`,
+                    title: t('quickEditHint'),
+                    'aria-label': t('quickEditHint'),
+                    'aria-pressed': props.editing ? 'true' : 'false',
+                    onMouseDown: keepFocus,
+                    onPointerDown: keepFocus,
+                    onClick: props.onToggleEdit,
+                  },
+                  `✎ ${t('quickEdit')}`,
+                )
+              : null,
+        )
+      }
+
+/**
+ * The prompts on the composer's own left row.
+ *
+ * Pinned prompts render as pills of fixed width: the name is centred and the
+ * pill keeps room on both sides for the two ends. At rest that room is empty;
+ * hovering (or focusing) fades two small icons into it. The left half writes
+ * the prompt into the draft, the right half appends it and sends. The pill
+ * never changes size, so nothing on the row moves.
+ *
+ * The row ends with one list button. Its panel is the window's own quick-input
+ * row, lifted here: every quick input as a chip with the same two halves, the
+ * add chip, and the edit chip that turns the row into drag handles. The list
+ * is the same list, so the panel adds, edits and reorders it in place. The
+ * panel opens on hover or on focus; an open form or the edit mode keeps it
+ * open once the pointer leaves, and Escape hands the focus back.
+ *
+ * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
+ */
+
+    /** How many pinned prompts the row shows before the rest live in the panel. */
+    const MAX_BAR_PROMPTS = 4;
+
+    /**
+     * Style for the row. It rides the entry itself: the row lives in the
+     * shell's input row, outside the window's own stylesheet, so the panel
+     * brings the window's chip sheet with it.
+     */
+    const INPUT_BAR_CSS = `
+.dsh-nudge-input-bar{display:inline-flex;align-items:center;gap:8px;min-width:0}
+/* One pill per pinned prompt: a click writes it into the box, a hold sends. */
+.dsh-nudge-bar-item{box-sizing:content-box;position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:0;max-width:14em;height:24px;padding:0 12px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;overflow:hidden;-webkit-appearance:none;appearance:none;font:inherit;cursor:pointer;transition:border-color 110ms ease}
+.dsh-nudge-bar-item:hover,.dsh-nudge-bar-item:focus-within{border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38))}
+.dsh-nudge-bar-item:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+/* The panel is wider than the rows that feed it, so its names show in full
+   and only an unusually long one still ellipsizes. */
+.dsh-nudge-bar-all-menu .dsh-nudge-chip-pill .dsh-nudge-chip-label{max-width:12em}
+.dsh-nudge-bar-chip{position:relative;z-index:1;min-width:0;max-width:4.6em;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);font:inherit;font-size:12px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color 120ms ease}
+.dsh-nudge-bar-item:hover .dsh-nudge-bar-chip,.dsh-nudge-bar-item:focus-within .dsh-nudge-bar-chip{color:var(--dsw-alias-label-primary,#1a1a1a)}
+/* The all-prompts entry: one square list button at the end of the row. */
+.dsh-nudge-bar-all{position:relative;display:inline-flex}
+/* The menu floats 8px above the button; this strip keeps the pointer inside
+   the hover area while it crosses that gap. */
+.dsh-nudge-bar-all::after{content:'';position:absolute;left:0;right:0;bottom:100%;height:8px;z-index:59}
+.dsh-nudge-bar-all-btn{display:inline-flex;align-items:center;justify-content:center;width:38px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease}
+.dsh-nudge-bar-all:hover .dsh-nudge-bar-all-btn,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-btn{background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.dsh-nudge-bar-all-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+/* The branch button: the list button's seat, apart from the quick inputs. */
+.dsh-nudge-bar-fork{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease,opacity 110ms ease}
+.dsh-nudge-bar-fork:hover:not(:disabled){background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.dsh-nudge-bar-fork:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+.dsh-nudge-bar-fork:disabled{opacity:.45;cursor:default}
+/* The panel's search box: the caret lands here as the panel opens, so a
+   couple of keys narrow the list. */
+.dsh-nudge-bar-search{box-sizing:border-box;width:100%;height:26px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12px;outline:none}
+.dsh-nudge-bar-search:focus{border-color:var(--dsw-alias-brand-primary,#5686fe)}
+/* The panel: the window's row. It opens on hover or focus, and stays open
+   while a form or the edit mode is active, so the work in it is not lost when
+   the pointer leaves. */
+.dsh-nudge-bar-all .dsh-nudge-bar-all-menu{display:none}
+.dsh-nudge-bar-all:hover .dsh-nudge-bar-all-menu,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-menu,.dsh-nudge-bar-all.dsh-nudge-bar-all-open .dsh-nudge-bar-all-menu{display:flex}
+/* A pick shuts the panel while the pointer still rests on the row; the next
+   hover clears the flag and reopens it. */
+.dsh-nudge-bar-all.dsh-nudge-bar-all-shut .dsh-nudge-bar-all-menu{display:none!important}
+.dsh-nudge-bar-all-menu{position:absolute;left:0;right:auto;bottom:calc(100% + 8px);z-index:60;flex-direction:column;gap:10px;width:max-content;min-width:264px;max-width:348px;max-height:min(62vh,440px);overflow:auto;padding:10px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);box-shadow:0 12px 34px rgba(0,0,0,.16);font:13px/1.55 ui-sans-serif,system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+`;
+
+    /** One 12px stroke glyph. */
+    const glyph = (className, d) =>
+      h(
+        'svg',
+        {
+          className,
+          viewBox: '0 0 12 12',
+          width: 12,
+          height: 12,
+          fill: 'none',
+          stroke: 'currentColor',
+          'stroke-width': 1.6,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          'aria-hidden': 'true',
+        },
+        h('path', { d }),
+      );
+
+    /** Glyph paths: the list mark and the two ends of a row. */
+    const LIST_ICON = 'M2 3h8M2 6h8M2 9h8';
+    /** A stem leaving a branch: the session this row cuts off. */
+    const FORK_ICON = 'M3 2.2v7.6M3 6.4h3.1a2.4 2.4 0 0 0 2.4-2.4V2.2';
+
+    /**
+     * The prompts on the composer's own left row. The left half of a pill
+     * appends the prompt to the draft on a new line; the right half appends it
+     * and sends the draft as it stands. The row never sends on its own — that
+     * needs the explicit press — and never moves the window.
+     *
+     * The list button at the end opens the same row the window shows: every
+     * quick input as a chip, plus the add and edit chips. Editing and
+     * reordering happen in place, against the one stored list.
+     * @param runtime - the window runtime.
+     * @returns the slot component.
+     */
+    function makeInputBar(runtime) {
+      const useSyncExternalStore =
+        React.useSyncExternalStore ??
+        function useSyncExternalStoreFallback(subscribe, getSnapshot) {
+          return getSnapshot()
+        };
+      return function NudgeInputBar() {
+        const state = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot, runtime.getSnapshot);
+        const presets = Array.isArray(state.presets) ? state.presets : [];
+        const editing = state.nudgeEditing === true;
+        const t = runtime.text;
+        // One drag controller over the whole list: the panel shows every
+        // prompt, so a drop can anchor on a neighbour the window never renders.
+        const panel = useChipRow(runtime, presets, editing, 'bar');
+        const addInputRef = React.useRef(null);
+        const editInputRef = React.useRef(null);
+        const useLayoutFocus = React.useLayoutEffect ?? React.useEffect;
+        // The panel's add form is a writing box: opening it puts the caret in
+        // the title field, exactly like the window's form does.
+        useLayoutFocus(() => {
+          if (state.nudgeDraftOpen !== true) return
+          const node = addInputRef.current;
+          if (!node || typeof node.focus !== 'function') return
+          try {
+            node.focus({ preventScroll: true });
+          } catch {
+            /* unfocusable */
+          }
+        }, [state.nudgeDraftOpen]);
+        // Its editor is one too: the caret lands at the end of the stored
+        // title, so opening it never loses a keystroke.
+        useLayoutFocus(() => {
+          if (state.nudgeEditId === null) return
+          const node = editInputRef.current;
+          if (!node || typeof node.focus !== 'function') return
+          try {
+            node.focus({ preventScroll: true });
+            if (typeof node.setSelectionRange === 'function') {
+              const end = typeof node.value === 'string' ? node.value.length : 0;
+              node.setSelectionRange(end, end);
+            }
+          } catch {
+            /* unfocusable */
+          }
+        }, [state.nudgeEditId]);
+        const pinned = presets.filter((preset) => preset.pinned === true);
+        const shown = pinned.slice(0, MAX_BAR_PROMPTS);
+        // The panel's search: label and body, case-insensitive. An empty query
+        // keeps the whole list, so the panel looks as it always did.
+        const query = typeof state.presetQuery === 'string' ? state.presetQuery : '';
+        const needle = query.trim().toLowerCase();
+        const searchShown =
+          needle === ''
+            ? presets
+            : presets.filter((preset) =>
+                `${preset.label ?? ''}\n${preset.text ?? ''}`.toLowerCase().includes(needle),
+              );
+        // Keeping the press from moving focus keeps the caret and the native
+        // selection in the composer while the click lands.
+        const keepFocus = (event) => {
+          if (event && typeof event.preventDefault === 'function') event.preventDefault();
+        };
+        // Hovering the list button hands the caret to the search box: the panel
+        // is for finding one entry, so the keys are already in place. A form
+        // that is open keeps the caret it asked for.
+        const focusSearch = () => {
+          if (typeof document === 'undefined') return
+          if (state.nudgeDraftOpen === true || state.nudgeEditId !== null) return
+          const node = /** @type {HTMLInputElement | null} */ (document.querySelector('.dsh-nudge-bar-search'));
+          if (!node || typeof node.focus !== 'function') return
+          try {
+            node.focus({ preventScroll: true });
+            // A second hover means a new search: the old query stays selected,
+            // so the first keystroke replaces it.
+            if (typeof node.select === 'function') node.select();
+          } catch {
+            /* unfocusable */
+          }
+        };
+        // A pick shuts the panel at once: the pointer is still on the row, so
+        // the hover alone would hold it open. The next hover reopens it.
+        const shut = state.presetPanelShut === true;
+        const openPanel = () => {
+          runtime.setPresetPanelShut(false);
+          focusSearch();
+        };
+        const closePanel = () => runtime.setPresetPanelShut(false);
+        /** Take one result, then drop the panel and the query behind it. */
+        const pickAndClose = (action) => (id) => {
+          action(id);
+          runtime.setPresetQuery('');
+          runtime.setPresetPanelShut(true);
+          if (typeof document === 'undefined') return
+          const node = /** @type {HTMLElement | null} */ (document.activeElement);
+          if (node && typeof node.blur === 'function') node.blur();
+        };
+        // The branch button acts on the draft, not on the quick inputs, so it
+        // keeps its seat even when the window has none to show.
+        const forkDisabled = state.composerHasDraft !== true;
+        const fork = h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsh-nudge-bar-fork',
+            'aria-label': runtime.text('forkDraft'),
+            title: forkDisabled ? runtime.text('forkDraftDisabled') : runtime.text('forkDraftHint'),
+            disabled: forkDisabled,
+            onMouseDown: keepFocus,
+            onClick: () => runtime.forkDraft(),
+          },
+          glyph('dsh-nudge-bar-fork-ico', FORK_ICON),
+        );
+        if (presets.length === 0) {
+          return h(
+            'div',
+            { className: 'dsh-nudge-input-bar' },
+            h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
+            fork,
+          )
+        }
+        // One pill per prompt: a click writes it into the draft, a hold sends.
+        // The row used to split every pill into two hit areas, and the wrong
+        // side sent work the user meant only to stage.
+        const chip = (preset) =>
+          h(
+            'button',
+            {
+              key: preset.id,
+              type: 'button',
+              className: 'dsh-nudge-bar-item',
+              title: `${preset.label}\n${preset.text}\n${runtime.text('chipPressHint')}`,
+              ...chipPress(preset, {
+                onWrite: (id) => runtime.chipInsert(id),
+                onSend: (id) => runtime.chipSend(id),
+              }),
+            },
+            h('span', { key: 'fill', className: 'dsh-nudge-chip-fill', 'aria-hidden': 'true' }),
+            h('span', { key: 'label', className: 'dsh-nudge-bar-chip' }, preset.label),
+          );
+        // Escape hands the focus back, so the panel closes with it; a form's
+        // own Escape cancels the form first and never reaches this.
+        const leave = (event) => {
+          if (event?.key !== 'Escape') return
+          runtime.setPresetQuery('');
+          if (typeof document === 'undefined') return
+          const node = /** @type {HTMLElement | null} */ (document.activeElement);
+          if (node !== null && typeof node.blur === 'function') node.blur();
+        };
+        // Enter takes the first match; with Ctrl (or a Mac's ⌘) it also sends
+        // it. The query is dropped once it has done its work.
+        const takeMatch = (event) => {
+          if (event?.key !== 'Enter' || event.isComposing === true) return
+          const first = searchShown[0];
+          if (first === undefined) return
+          event.preventDefault();
+          if (event.ctrlKey === true || event.metaKey === true) runtime.chipSend(first.id);
+          else runtime.chipInsert(first.id);
+          runtime.setPresetQuery('');
+        };
+        const editingPreset =
+          state.nudgeEditId === null ? null : presets.find((preset) => preset.id === state.nudgeEditId) ?? null;
+        // A form or the edit mode outlives the pointer: without this the panel
+        // would close under the hands that opened the form in it.
+        const held =
+          editing || (state.nudgeFormFrom === 'bar' && (state.nudgeDraftOpen === true || state.nudgeEditId !== null));
+        return h(
+          'div',
+          { className: 'dsh-nudge-input-bar' },
+          h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
+          ...shown.map(chip),
+          h(
+            'span',
+            {
+              key: 'all',
+              className: `dsh-nudge-bar-all${held ? ' dsh-nudge-bar-all-open' : ''}${shut ? ' dsh-nudge-bar-all-shut' : ''}`,
+              onMouseEnter: openPanel,
+              onMouseLeave: closePanel,
+            },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-nudge-bar-all-btn',
+                'aria-haspopup': 'menu',
+                'aria-label': runtime.text('allPrompts'),
+                title: runtime.text('allPrompts'),
+                onMouseDown: keepFocus,
+              },
+              glyph('dsh-nudge-bar-all-ico', LIST_ICON),
+            ),
+            h(
+              'div',
+              {
+                className: 'dsh-nudge-bar-all-menu',
+                role: 'group',
+                'aria-label': runtime.text('allPrompts'),
+                onKeyDown: leave,
+              },
+              // The caret lands here as the panel opens: a few keys narrow the
+              // list, and Enter takes the first match. Edit mode has its own
+              // hands on the list, so the box steps out of the way.
+              editing
+                ? null
+                : h('input', {
+                    key: 'search',
+                    type: 'text',
+                    className: 'dsh-nudge-bar-search',
+                    value: query,
+                    placeholder: t('presetSearchPlaceholder'),
+                    'aria-label': t('presetSearchPlaceholder'),
+                    onChange: (event) => runtime.setPresetQuery(event.target.value),
+                    onKeyDown: takeMatch,
+                  }),
+              ChipRow({
+                t,
+                presets: searchShown,
+                activeId: state.presetId,
+                editing,
+                editingId: state.nudgeEditId,
+                caretStyle: panel.caretStyle,
+                draftOpen: state.nudgeDraftOpen === true,
+                allCount: presets.length,
+                emptyNote: needle === '' ? undefined : t('presetSearchEmpty'),
+                hideActions: needle !== '',
+                rowRef: panel.rowRef,
+                onWrite: pickAndClose((id) => runtime.chipInsert(id)),
+                onSend: pickAndClose((id) => runtime.chipSend(id)),
+                onEdit: (id) => runtime.startNudgeEdit(id, 'bar'),
+                onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
+                onBeginDrag: (event, preset) => panel.begin(event, preset),
+                onMoveDrag: panel.move,
+                onEndDrag: (event, openEditor) => panel.end(event, openEditor),
+                onAdd: () => runtime.startNudgeDraft('bar'),
+                onToggleEdit: () => runtime.setNudgeEditing(!editing),
+              }),
+              state.nudgeFormFrom === 'bar' && editingPreset !== null
+                ? quickInputForm({
+                    key: 'quick-edit',
+                    t,
+                    className: 'dsh-nudge-quick-edit',
+                    head: t('editPresetHead'),
+                    inputRef: editInputRef,
+                    label: state.nudgeEditLabel,
+                    text: state.nudgeEditText,
+                    error: state.nudgeEditError,
+                    onLabel: (value) => runtime.setNudgeEditLabel(value),
+                    onText: (value) => runtime.setNudgeEditText(value),
+                    onSubmit: () => runtime.saveNudgeEdit(),
+                    onCancel: () => runtime.cancelNudgeEdit(),
+                  })
+                : null,
+              state.nudgeFormFrom === 'bar' && state.nudgeDraftOpen === true
+                ? quickInputForm({
+                    key: 'quick-add',
+                    t,
+                    className: 'dsh-nudge-quick-add',
+                    head: t('addPreset'),
+                    inputRef: addInputRef,
+                    label: state.nudgeDraftLabel,
+                    text: state.nudgeDraftText,
+                    error: state.nudgeDraftError,
+                    onLabel: (value) => runtime.setNudgeDraftLabel(value),
+                    onText: (value) => runtime.setNudgeDraftText(value),
+                    onSubmit: () => runtime.saveNudgeDraft(),
+                    onCancel: () => runtime.cancelNudgeDraft(),
+                  })
+                : null,
+            ),
+          ),
+          fork,
+        )
+      }
+    }
+
+/**
+ * The two dictionaries the Client locale service receives.
+ *
+ * One key set, two languages; the visible text is read from here.
+ *
+ * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
+ */
+    const ZH = {
+      title: 'dsh-nudge',
+      ask: '询问状态',
+      askHint: '向 agent 询问当前状态',
+      insert: '写入输入框',
+      insertHint: '把选中的快捷输入追加到输入框末尾',
+      insertUnavailable: '输入框未就绪，暂时无法写入文案。',
+      turboTitle: '急速模式',
+      turboDesc: '窗口不显示发送按钮，快捷输入照常可用。',
+      turboTip: '不显示发送按钮，只留快捷输入',
+      switchOn: '开',
+      switchOff: '关',
+      answerLabel: '我的回答：',
+      annotationsTitle: '批注',
+      annotationPlaceholder: '填写批注，可留空…',
+      annotationsHint: '选中对话里的文字，选区旁会弹出批注卡片；批注汇总在这里。',
+    highlightHint: '点对话里的高亮，可以改批注或取消高亮。',
+      annotationsOffHint: '快速批注已关闭；打开批注栏的开关才能从选中文字添加批注。',
+      addAnnotation: '存为批注',
+      asAnswer: '记为答案',
+      asAnswerHint: '记为答案：高亮整段，选中的文字作为批注',
+      deleteAnnotation: '取消高亮',
+      writeAnnotations: '写入输入框',
+    writtenTag: '已写入',
+      sendAnnotations: '发送',
+      quickOn: '快速批注：开',
+      quickOff: '快速批注：关',
+      quickTitle: '快速批注',
+      quickHint: '选中对话文字就弹出批注卡片；关闭后不能从选中文字添加批注。',
+      quickTip: '选中文字就弹出批注卡片',
+      autoPasteTitle: '自动粘贴批注',
+      autoPasteDesc: '启用后，点进输入框会把待发送的批注写进草稿，并清空待发送列表。',
+      autoPasteTip: '点进输入框时写入待发送的批注',
+      tipOn: '已开启',
+      tipOff: '已关闭',
+      settingsTip: '打开或收起窗内设置面板',
+      autoPasteOn: '自动粘贴批注：开',
+      autoPasteOff: '自动粘贴批注：关',
+      appearanceTitle: '外观',
+      frameTitle: '窗口边框',
+      frameDesc: '悬浮窗描边的粗细。',
+      frameNone: '无',
+      frameThin: '细',
+      frameNormal: '标准',
+      frameThick: '粗',
+      answerColorTitle: '答案颜色',
+      answerColorDesc: '「记为答案」的按钮和它画出的高亮共用这个颜色。',
+      answerColorRose: '玫',
+      answerColorPlum: '梅',
+      answerColorIndigo: '靛',
+      answerColorAzure: '蓝',
+      answerColorTeal: '青',
+      answerColorJade: '玉',
+      copyHint: '复制选中的原文',
+      deliveryTitle: '发送方式',
+      deliveryDesc: '直接打断会中止当前回答；排队等这一轮结束。',
+      deliveryTipSteer: '点发送时立刻中止当前回答',
+      deliveryTipQueue: '等当前这一轮结束后再处理',
+      nudgeModule: '快捷输入',
+      quickAdd: '新增',
+      quickAddTitle: '标题',
+      quickAddBody: '正文',
+      quickEdit: '编辑',
+      quickEditHint: '编辑快捷输入：拖动排序，点一下改内容',
+      editChipHint: '拖动排序，点一下修改；聚焦后按 ← → 移动，Enter 修改',
+      editPresetHead: '编辑快捷输入',
+      collapseAnnotations: '收起批注',
+      expandAnnotations: '展开批注',
+      collapseNudge: '收起快捷输入',
+      expandNudge: '展开快捷输入',
+      agree: '同意',
+      agreeHint: '同意这段，记成批注',
+      disagree: '不同意',
+      disagreeHint: '不同意这段，记成批注',
+      copiedShort: '已复制',
+      copyFailedShort: '复制失败',
+      saveAnnotation: '保存',
+      asking: '等待回答…',
+      again: '再问一次',
+      collapseHint: '拖动可移动',
+      foldHint: '点击收起为圆形按钮',
+      expand: '展开 dsh-nudge 窗口',
+      statusIdle: '未询问',
+      statusWaiting: '等待中',
+      statusDone: '已返回',
+      statusError: '失败',
+      mode: '发送方式',
+      queue: '排队',
+      steer: '直接打断',
+      preset: '快捷输入',
+      noSession: '没有打开的会话，无法询问。',
+      waitingQuestion: 'agent 正在等待你的回答',
+      transportMissing: '当前界面没有发送通道，无法发起询问。',
+      deliveryFailed: '发送失败',
+      sessionClosed: '会话已结束或已归档，无法询问。',
+      badRequest: '发送内容被拒绝，无法询问。',
+      timeoutNote: '等待回答超时（agent 可能仍在运行）。',
+      stillRunningNote: 'agent 仍在运行，继续等待回答。',
+      unconfirmedNote: '未能确认是否已回答，请查看对话。',
+      noReceiptNote: '未收到发送确认（会话可能已归档或已结束）。',
+      turnBlockedNote: '会话已归档或被阻止运行，本轮没有回答。',
+      turnFailedNote: '本轮执行失败，没有拿到回答。',
+      turnAbortedNote: '本轮被中止，没有拿到回答。',
+      noAnswerNote: '本轮没有产生回答。',
+      newResult: '有新结果',
+      settings: '发送方式',
+      presetsHint: '点一下窗口里的快捷输入就能切换；设置只保存在本机。',
+      presetList: '列表',
+      presetsEmpty: '还没有快捷输入，点「新增快捷输入」加一条。',
+      presetsAllDisabled: '快捷输入都已停用，可在设置里重新启用。',
+      presetLabel: '名称',
+      presetText: '发给 agent 的话',
+      addPreset: '新增快捷输入',
+      resetPresets: '恢复默认',
+      deletePreset: '删除',
+      presetCount: '共 {n} 条',
+      placeWindow: '悬浮窗',
+      placeWindowShort: '窗',
+      placeWindowHint: '显示在悬浮窗的快捷输入里',
+      placeWindowOffHint: '不在悬浮窗里显示；仍可放到输入框下面',
+      placeInput: '输入框',
+      placeInputShort: '框',
+      placeInputHint: '显示在输入框下面那一行，点一下写进输入框',
+      allPrompts: '全部快捷输入',
+      presetSearchPlaceholder: '搜索快捷输入',
+      presetSearchEmpty: '没有匹配的快捷输入',
+      chipPressHint: '点一下写进输入框，按住发送',
+      forkDraft: '分叉会话',
+      forkDraftHint: '分叉当前会话，把输入框里的内容发到新会话',
+      forkDraftDisabled: '输入框里有内容才能分叉会话',
+      forkUnavailable: '当前界面不支持分叉会话。',
+      forkFailed: '分叉失败',
+      forkFilesKept: '图片已随消息发出；文件附件留在原输入框，请在新会话里重新添加。',
+      presetTextRequired: '内容不能为空。',
+      expandAllPresets: '全部展开',
+      collapseAllPresets: '全部折叠',
+      editPreset: '编辑',
+      savePreset: '保存',
+      cancelPreset: '取消',
+      dragPreset: '拖动排序；聚焦后按 ↑ ↓ 也能移动',
+      editTip: '编辑这行文案',
+      expandPreset: '展开正文',
+      collapsePreset: '收起正文',
+      importPresets: '批量导入',
+      importHint: '每段空三行以上；第一行是名称，其余是内容。',
+      importPlaceholder: '标题\n正文\n\n\n\n标题\n正文',
+      importSubmit: '导入',
+      importAdded: '已导入 {n} 条',
+      importSkipped: '跳过 {n} 条（重复内容）',
+      importEmpty: '没有识别出可导入的内容。',
+      exportPresets: '批量导出',
+      exportHint: '按「批量导入」的格式复制全部条目（含已停用）。',
+      exportDone: '已复制 {n} 条到剪贴板',
+      exportFailed: '复制失败，请检查浏览器的剪贴板权限。',
+      exportEmpty: '还没有可导出的条目。',
+      tipsTitle: '状态行',
+      tipsHint: '窗口空闲时轮流显示；开关提示会停留 5 秒。',
+      tipsCount: '共 {n} 句',
+      tipsPlaceholder: '一句闲时提示',
+      tipsPastePlaceholder: '粘贴整段会自动拆行；也可以一行一句，Ctrl+Enter 添加',
+      tipsAdded: '已添加 {n} 句',
+      tipsSkipped: '跳过 {n} 行空行、重复或超上限的行',
+      addTip: '添加',
+      resetTips: '恢复默认',
+      deleteTip: '删除',
+      tipLimit: '最多 20 句，先删一句再新增。',
+      tipTextRequired: '文案不能为空。',
+      tipLast: '至少保留一句。',
+      statsTitle: '使用统计',
+      statsHint: '按天记录快捷输入和批注，发送或写入都算一次快捷输入。只保存在本机。',
+      statsToday: '今天',
+      statsAnnotation: '批注',
+      statsEmpty: '近 15 天还没有使用记录。',
+      statsTimes: '近 15 天共 {n} 次',
+      statsPeak: '单日最高 {n} 次',
+      statsLegendInput: '快捷输入',
+      statsTopTitle: '快捷输入 Top 3',
+      statsTopEmpty: '近 15 天还没有用过快捷输入。',
+      statsTopSince: '快捷输入明细从本次更新后开始记录。',
+      statsTopShare: '这 3 条合计 {n} 次',
+      statsCountUnit: '{n} 次',
+      settingsTitle: '状态询问',
+      settingsHead: '设置',
+      back: '返回',
+      openSettings: '打开设置',
+    };
+
+    const EN = {
+      title: 'dsh-nudge',
+      ask: 'Ask status',
+      askHint: 'Ask the agent for a status update',
+      insert: 'Insert text',
+      insertHint: 'Append the chosen quick input to the end of the input box',
+      insertUnavailable: 'The input box is not ready; cannot insert the text.',
+      turboTitle: 'Turbo mode',
+      turboDesc: 'The send button is hidden; the quick inputs work as usual.',
+      turboTip: 'Hides the send button and keeps the quick inputs',
+      switchOn: 'on',
+      switchOff: 'off',
+      answerLabel: 'My answer: ',
+      annotationsTitle: 'Notes',
+      annotationPlaceholder: 'Write a note, or leave it empty…',
+      annotationsHint: 'Select text in the conversation and a note card opens beside it; notes are collected here.',
+    highlightHint: 'Click a highlight in the conversation to edit its note or remove the mark.',
+      annotationsOffHint: 'Quick notes are off; turn them on in the note header to add notes from a selection.',
+      addAnnotation: 'Save as note',
+      asAnswer: 'Save as answer',
+      asAnswerHint: 'Save as the answer: highlight the whole passage, keep the selection as the note',
+      deleteAnnotation: 'Remove highlight',
+      writeAnnotations: 'Write to input',
+    writtenTag: 'Written',
+      sendAnnotations: 'Send',
+      quickOn: 'Quick notes: on',
+      quickOff: 'Quick notes: off',
+      quickTitle: 'Quick notes',
+      quickHint: 'Selecting conversation text opens a note card; when off, a selection cannot add a note.',
+      quickTip: 'Select text and the note card opens',
+      autoPasteTitle: 'Auto-paste notes',
+      autoPasteDesc: 'When on, clicking into the input box writes pending notes into the draft and clears the pending list.',
+      autoPasteTip: 'Clicking into the input box writes pending notes',
+      tipOn: 'On',
+      tipOff: 'Off',
+      settingsTip: 'Open or close the settings panel in this window',
+      autoPasteOn: 'Auto-paste notes: on',
+      autoPasteOff: 'Auto-paste notes: off',
+      appearanceTitle: 'Appearance',
+      frameTitle: 'Window border',
+      frameDesc: 'How thick the floating window outline is.',
+      frameNone: 'None',
+      frameThin: 'Thin',
+      frameNormal: 'Standard',
+      frameThick: 'Thick',
+      answerColorTitle: 'Answer colour',
+      answerColorDesc: 'Shared by the Save-as-answer button and the highlight it paints.',
+      answerColorRose: 'Rose',
+      answerColorPlum: 'Plum',
+      answerColorIndigo: 'Indigo',
+      answerColorAzure: 'Azure',
+      answerColorTeal: 'Teal',
+      answerColorJade: 'Jade',
+      copyHint: 'copy this passage',
+      deliveryTitle: 'Send mode',
+      deliveryDesc: 'Interrupt stops the current answer; Queue waits for the turn to finish.',
+      deliveryTipSteer: 'Sending stops the current answer right away',
+      deliveryTipQueue: 'Sending waits for the running turn to finish',
+      nudgeModule: 'Quick input',
+      quickAdd: 'Add',
+      quickAddTitle: 'Title',
+      quickAddBody: 'Body',
+      quickEdit: 'Edit',
+      quickEditHint: 'Edit quick inputs: drag to reorder, click one to change it',
+      editChipHint: 'Drag to reorder, click to edit; focus and press ← / → to move, Enter to edit',
+      editPresetHead: 'Edit quick input',
+      collapseAnnotations: 'Collapse notes',
+      expandAnnotations: 'Expand notes',
+      collapseNudge: 'Collapse quick input',
+      expandNudge: 'Expand quick input',
+      agree: 'Agree',
+      agreeHint: 'Agree with this, recorded as a note',
+      disagree: 'Disagree',
+      disagreeHint: 'Disagree with this, recorded as a note',
+      copiedShort: 'Copied',
+      copyFailedShort: 'Copy failed',
+      saveAnnotation: 'Save',
+      asking: 'Waiting…',
+      again: 'Ask again',
+      collapseHint: 'Drag to move',
+      foldHint: 'Click to fold into a round button',
+      expand: 'Expand the dsh-nudge window',
+      statusIdle: 'Not asked',
+      statusWaiting: 'Waiting',
+      statusDone: 'Answered',
+      statusError: 'Failed',
+      mode: 'Send mode',
+      queue: 'Queue',
+      steer: 'Interrupt',
+      preset: 'Quick input',
+      noSession: 'No open conversation to ask.',
+      waitingQuestion: 'The agent is waiting for your answer',
+      transportMissing: 'This page has no send channel, so the request cannot be sent.',
+      deliveryFailed: 'Send failed',
+      sessionClosed: 'This session has ended or been archived; it cannot be asked.',
+      badRequest: 'The message was rejected.',
+      timeoutNote: 'Timed out waiting for the answer (the agent may still be running).',
+      stillRunningNote: 'The agent is still running; still waiting for the answer.',
+      unconfirmedNote: 'Could not confirm whether the answer arrived; check the conversation.',
+      noReceiptNote: 'No send confirmation was received (the session may be archived or closed).',
+      turnBlockedNote: 'This session is archived or blocked, so the turn produced no answer.',
+      turnFailedNote: 'The turn failed, so no answer arrived.',
+      turnAbortedNote: 'The turn was aborted, so no answer arrived.',
+      noAnswerNote: 'The turn produced no answer.',
+      newResult: 'New result',
+      settings: 'Send mode',
+      presetsHint: 'Click a quick input in the window to switch; settings stay on this machine.',
+      presetList: 'List',
+      presetsEmpty: 'No quick inputs yet; add one.',
+      presetsAllDisabled: 'Every quick input is disabled. Re-enable one in settings.',
+      presetLabel: 'Name',
+      presetText: 'What the agent receives',
+      addPreset: 'Add quick input',
+      resetPresets: 'Reset defaults',
+      deletePreset: 'Delete',
+      presetCount: '{n} total',
+      placeWindow: 'Window',
+      placeWindowShort: 'W',
+      placeWindowHint: 'Shown among the window’s quick inputs',
+      placeWindowOffHint: 'Hidden from the window; can still sit under the input',
+      placeInput: 'Input',
+      placeInputShort: 'I',
+      placeInputHint: 'Shown on the row under the input; one click writes it into the box',
+      allPrompts: 'All quick inputs',
+      presetSearchPlaceholder: 'Search quick inputs',
+      presetSearchEmpty: 'No quick input matches',
+      chipPressHint: 'Click to write it into the box; hold to send',
+      forkDraft: 'Branch session',
+      forkDraftHint: 'Branch this session and send the draft there',
+      forkDraftDisabled: 'Type something first; the branch carries the draft',
+      forkUnavailable: 'This page cannot branch the session.',
+      forkFailed: 'Branching failed',
+      forkFilesKept: 'Images went with the message; file attachments stayed in the original draft.',
+      presetTextRequired: 'The text cannot be empty.',
+      expandAllPresets: 'Expand all',
+      collapseAllPresets: 'Collapse all',
+      editPreset: 'Edit',
+      savePreset: 'Save',
+      cancelPreset: 'Cancel',
+      dragPreset: 'Drag to reorder; focus and press ↑ / ↓ to move',
+      editTip: 'Edit this line',
+      expandPreset: 'Show the text',
+      collapsePreset: 'Hide the text',
+      importPresets: 'Import',
+      importHint: 'Separate entries with three or more blank lines; the first line is the name, the rest is the text.',
+      importPlaceholder: 'Name\nText\n\n\n\nName\nText',
+      importSubmit: 'Import',
+      importAdded: 'Imported {n}',
+      importSkipped: 'skipped {n} (duplicate text)',
+      importEmpty: 'Nothing to import was found.',
+      exportPresets: 'Export',
+      exportHint: 'Copy every entry in the import format, including disabled ones.',
+      exportDone: 'Copied {n} to the clipboard',
+      exportFailed: 'Copy failed; check the browser clipboard permission.',
+      exportEmpty: 'There is nothing to export yet.',
+      tipsTitle: 'Status line',
+      tipsHint: 'Rotates while the window is idle; switch messages hold for 5 seconds.',
+      tipsCount: '{n} lines',
+      tipsPlaceholder: 'One idle line',
+      tipsPastePlaceholder: 'Paste a block and it splits per line; Ctrl+Enter adds a line',
+      tipsAdded: 'Added {n} lines',
+      tipsSkipped: 'skipped {n} blank, duplicate or over-limit lines',
+      addTip: 'Add',
+      resetTips: 'Reset defaults',
+      deleteTip: 'Delete',
+      tipLimit: 'At most 20 lines; delete one first.',
+      tipTextRequired: 'The line cannot be empty.',
+      tipLast: 'Keep at least one line.',
+      statsTitle: 'Usage',
+      statsHint: 'Daily counts of quick inputs (sent or written) and notes. Kept on this machine only.',
+      statsToday: 'Today',
+      statsAnnotation: 'Notes',
+      statsEmpty: 'No usage in the last 15 days.',
+      statsTimes: '{n} in 15 days',
+      statsPeak: 'Peak {n} a day',
+      statsLegendInput: 'Quick input',
+      statsTopTitle: 'Top 3 quick inputs',
+      statsTopEmpty: 'No quick input used in the last 15 days.',
+      statsTopSince: 'Per-item detail starts with this update.',
+      statsTopShare: '{n} uses for these 3',
+      statsCountUnit: '{n} uses',
+      settingsTitle: 'Status Nudge',
+      settingsHead: 'Settings',
+      back: 'Back',
+      openSettings: 'Open settings',
+    };
+
+/**
+ * Reading the Client context: language, target Session, status and event text.
+ *
+ * Every shell seam this plugin reads is narrowed here, so the runtime sees one shape.
+ *
+ * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
+ */
+    /** Client-minted request identity persisted on the accepted user message. */
+    function mintRequestId() {
+      return `nudge-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+    }
+
+    /** The browser time zone, forwarded so the Host can record it. */
+    function timeZoneOf() {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone
+      } catch {
+        return undefined
+      }
+    }
+
+    /** Active locale id, with the browser language as the fallback. */
+    function readLang(ctx) {
+      try {
+        const snapshot = ctx.get?.('locale')?.getLocale?.();
+        const active = snapshot && typeof snapshot.active === 'string' ? snapshot.active : '';
+        if (/^zh/i.test(active)) return 'zh'
+        if (active.length > 0) return 'en'
+      } catch {
+        /* locale service absent */
+      }
+      const nav = typeof navigator !== 'undefined' ? navigator.language || '' : '';
+      return /^zh/i.test(nav) ? 'zh' : 'en'
+    }
+
+    /** The conversation the main view retains — the session a click is about. */
+    function resolveTarget(ctx) {
+      const list = ctx.get?.('sessions')?.list?.getSnapshot?.();
+      if (list === null || typeof list !== 'object' || !Array.isArray(list.ids)) return undefined
+      for (const id of list.ids) {
+        const row = list.byId?.[id];
+        const retained = row?.retainedBy?.mainView ?? 0;
+        if (retained > 0) {
+          const title = typeof row.title === 'string' && row.title.length > 0
+            ? row.title
+            : row.displayTitle;
+          return { sessionId: String(id), title: typeof title === 'string' ? title : String(id) }
+        }
+      }
+      return undefined
+    }
+
+    /** The unified session status fact for one session. */
+    function statusOf(ctx, sessionId) {
+      try {
+        return ctx.get?.('uiSession')?.sessionStatus?.getSnapshot?.()?.get(sessionId)
+      } catch {
+        return undefined
+      }
+    }
+
+    /**
+     * The shipped session Remote namespace, wherever the composition exposes it.
+     *
+     * Typert registers it both as its own service key (`remote.session`) and as
+     * a property on the `remote` face; read whichever answers so a future
+     * composition change does not take the button down silently.
+     */
+    function sessionRemoteOf(ctx) {
+      const candidates = [];
+      try {
+        candidates.push(ctx.get?.('remote.session'));
+      } catch {
+        /* unknown key */
+      }
+      try {
+        candidates.push(ctx.get?.('remote')?.session);
+      } catch {
+        /* unknown key */
+      }
+      for (const candidate of candidates) {
+        if (candidate && typeof candidate.prompt === 'function') return candidate
+      }
+      return undefined
+    }
+
+    /**
+     * The durable event window of one session, when its binding is live.
+     *
+     * The window is what the Conversation assembler reads; the window here is
+     * only used to observe *that* the probe was admitted and *that* the next
+     * assistant message arrived — never to read or render its content.
+     */
+    function eventSourceOf(ctx, sessionId) {
+      try {
+        return ctx.get?.('sessions')?.binding?.(sessionId)?.eventSource
+      } catch {
+        return undefined
+      }
+    }
+
+    /** Highest durable seq currently in one event window. */
+    function lastDurableSeq(windowSnapshot) {
+      let last = 0;
+      const entries = windowSnapshot?.entries;
+      if (!Array.isArray(entries)) return last
+      for (const item of entries) {
+        if (item?.type !== 'event') continue
+        const seq = item.event?.seq;
+        if (typeof seq === 'number' && seq > last) last = seq;
+      }
+      return last
+    }
+
+    /** Visible text blocks of one durable `user/message` event. */
+    function userMessageText(event) {
+      const content = event?.data?.content;
+      if (!Array.isArray(content)) return ''
+      let text = '';
+      for (const part of content) {
+        if (part && part.type === 'text' && typeof part.text === 'string') text += part.text;
+      }
+      return text
+    }
+
+    /** Visible text blocks of one durable `assistant/message` event. */
+    function assistantMessageText(event) {
+      const content = event?.data?.message?.content;
+      if (!Array.isArray(content)) return ''
+      let text = '';
+      for (const part of content) {
+        if (part && part.type === 'text' && typeof part.text === 'string') text += part.text;
+      }
+      return text
+    }
 
 /**
  * Reading the transcript: packed text and quote anchors.
@@ -4276,6 +5486,175 @@ function createDelivery({ ctx, getState, setState, text }) {
 }
 
 /**
+ * Branching the conversation: carry the composer draft into a fresh child.
+ *
+ * The path is the shell's own: `sessions.fork` cuts the child at the latest
+ * completed turn, `uiWorkspace.openSession` shows it, and the draft is sent to
+ * the child exactly as a typed message would be. The source keeps its history;
+ * a failure at any step keeps the draft where it was.
+ *
+ * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
+ */
+
+    /**
+     * Build the branch action.
+     *
+     * The module owns the ordering: encode, then fork, then send, then clear.
+     * Each step failing leaves the previous state intact, so a refused branch
+     * never eats the draft.
+     *
+     * @param deps - ctx, getState, setState, text, composerHandle, serializeAttachments.
+     * @returns the branch entry point the input row and the checks call.
+     */
+    function createForkActions({ ctx, getState, setState, text, composerHandle, serializeAttachments }) {
+      /** One branch at a time: a second press would make a duplicate child. */
+      let busy = false;
+
+      /** The draft as it stands, or null when no composer is mounted. */
+      function readDraft() {
+        const handle = composerHandle();
+        if (handle === undefined) return null
+        let draft = '';
+        try {
+          draft = handle.readDraft?.() ?? '';
+        } catch {
+          draft = '';
+        }
+        if (typeof draft !== 'string') draft = '';
+        let ids = [];
+        try {
+          ids = handle.readAttachments?.() ?? [];
+        } catch {
+          ids = [];
+        }
+        return { handle, draft, ids: Array.isArray(ids) ? ids.slice() : [] }
+      }
+
+      /** The source session and the two services the branch needs, when all present. */
+      function sourceOf() {
+        const target = resolveTarget(ctx) ?? getState().target;
+        if (!target) return undefined
+        let sessions;
+        let workspace;
+        try {
+          sessions = ctx.get?.('sessions');
+        } catch {
+          sessions = undefined;
+        }
+        try {
+          workspace = ctx.get?.('uiWorkspace');
+        } catch {
+          workspace = undefined;
+        }
+        if (typeof sessions?.fork !== 'function') return undefined
+        if (typeof workspace?.openSession !== 'function') return undefined
+        return { sessionId: String(target.sessionId), sessions, workspace }
+      }
+
+      /** Report a refused step on the window's own note line. */
+      function fail(message) {
+        setState({ phase: 'error', error: message, note: '' });
+      }
+
+      function describeFailure(error) {
+        const code = error && typeof error.code === 'string' ? error.code : '';
+        const message = error && typeof error.message === 'string' ? error.message : '';
+        if (code === 'session/not-found') return text('sessionClosed')
+        return message.length > 0 ? `${text('forkFailed')}：${message}` : text('forkFailed')
+      }
+
+      /**
+       * Send the draft to a child of the on-screen session. The view only moves
+       * once the child has accepted the message.
+       * @returns whether the branch was started.
+       */
+      function forkDraft() {
+        if (busy) return false
+        const draft = readDraft();
+        if (draft === null) return false
+        // An empty draft would only make an empty child; the sidebar's own new
+        // conversation is the direct way to that.
+        if (draft.draft.trim() === '') return false
+        const source = sourceOf();
+        if (source === undefined) {
+          fail(text('forkUnavailable'));
+          return false
+        }
+        const remote = sessionRemoteOf(ctx);
+        if (!remote) {
+          fail(text('transportMissing'));
+          return false
+        }
+        busy = true;
+        Promise.resolve()
+          // Encode first: a refused encode must not leave an empty child behind.
+          .then(() => serializeAttachments(draft.ids))
+          .then((parts) => {
+            // Pictures ride inside the message; a file attachment's receipt is
+            // scoped to the source agent, so it stays behind instead of failing
+            // the whole send.
+            const extra = [];
+            let keptFiles = 0;
+            for (const part of Array.isArray(parts) ? parts : []) {
+              if (part?.type === 'image') extra.push(part);
+              else if (part?.type === 'file') keptFiles += 1;
+            }
+            return Promise.resolve(source.sessions.fork({ sessionId: source.sessionId, increaseTitle: true })).then(
+              (childId) => {
+                if (typeof childId !== 'string' || childId === '') {
+                  throw new Error('the fork returned no session')
+                }
+                return Promise.resolve(
+                  remote.prompt({
+                    requestId: mintRequestId(),
+                    sessionId: childId,
+                    mode: 'queue',
+                    content: [{ type: 'text', text: draft.draft }, ...extra],
+                    clientTimeZone: timeZoneOf(),
+                  }),
+                ).then((result) => {
+                  if (result !== null && typeof result === 'object' && result.ok === false) {
+                    throw new Error('the new session did not accept the message')
+                  }
+                  return { childId, keptFiles }
+                })
+              },
+            )
+          })
+          .then(({ childId, keptFiles }) => {
+            // The draft is on its way to the child; clear it from the source
+            // before the view leaves it. A kept file attachment stays put, so
+            // nothing the user picked is silently lost.
+            try {
+              draft.handle.setDraft('');
+            } catch {
+              /* the shell keeps the text if it refuses the clear */
+            }
+            if (keptFiles === 0) {
+              for (const id of draft.ids) {
+                try {
+                  draft.handle.removeAttachment?.(id);
+                } catch {
+                  /* the draft keeps it */
+                }
+              }
+            }
+            source.workspace.openSession(childId);
+            setState({ error: '', note: keptFiles > 0 ? text('forkFilesKept') : '' });
+          })
+          .catch((error) => {
+            fail(describeFailure(error));
+          })
+          .then(() => {
+            busy = false;
+          });
+        return true
+      }
+
+      return { forkDraft }
+    }
+
+/**
  * The painted marks: anchors, the repaint pass and the transcript hooks.
  *
  * Anchors found again by text, one repaint per frame-ish task, answers in their
@@ -5324,8 +6703,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         return true
       }
 
-      /** Open the in-window "new prompt" form (title + body). */
-      function startNudgeDraft() {
+      /** Open the "new prompt" form (title + body) on the surface that called. */
+      function startNudgeDraft(from) {
         setState({
           nudgeExpanded: true,
           nudgeDraftOpen: true,
@@ -5333,6 +6712,7 @@ function createDelivery({ ctx, getState, setState, text }) {
           nudgeDraftText: '',
           nudgeDraftError: '',
           ...IDLE_NUDGE_EDIT,
+          nudgeFormFrom: from === 'bar' ? 'bar' : 'window',
         });
         return true
       }
@@ -5342,6 +6722,16 @@ function createDelivery({ ctx, getState, setState, text }) {
         if (getState().nudgeDraftOpen !== true) return false
         setState({ nudgeDraftOpen: false, nudgeDraftLabel: '', nudgeDraftText: '', nudgeDraftError: '' });
         return true
+      }
+
+      /** Narrow the open panel's list; the query never touches the stored presets. */
+      function setPresetQuery(value) {
+        setState({ presetQuery: typeof value === 'string' ? value : '' });
+      }
+
+      /** Shut the panel after a pick; the next hover opens it again. */
+      function setPresetPanelShut(value) {
+        setState({ presetPanelShut: value === true });
       }
 
       /** Write the draft title without saving it. */
@@ -5381,12 +6771,15 @@ function createDelivery({ ctx, getState, setState, text }) {
           nudgeDraftLabel: '',
           nudgeDraftText: '',
           nudgeDraftError: '',
+          // Editing handles the whole list; a leftover filter would hide the
+          // entries the hands are about to move.
+          presetQuery: '',
         });
         return true
       }
 
-      /** Open one quick input in the window's own editor, pre-filled. */
-      function startNudgeEdit(id) {
+      /** Open one quick input in the calling surface's editor, pre-filled. */
+      function startNudgeEdit(id, from) {
         const preset = presetOf(getState().presets, id);
         if (preset === undefined || preset.enabled === false) return false
         setState({
@@ -5397,6 +6790,7 @@ function createDelivery({ ctx, getState, setState, text }) {
           nudgeDraftLabel: '',
           nudgeDraftText: '',
           nudgeDraftError: '',
+          nudgeFormFrom: from === 'bar' ? 'bar' : 'window',
           nudgeEditId: preset.id,
           nudgeEditLabel: preset.label,
           nudgeEditText: preset.text,
@@ -5530,6 +6924,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         cancelNudgeDraft,
         setNudgeDraftLabel,
         setNudgeDraftText,
+        setPresetQuery,
+        setPresetPanelShut,
         saveNudgeDraft,
         setNudgeEditing,
         startNudgeEdit,
@@ -6649,6 +8045,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         pendingQuestion: false,
         /** True while the conversation composer is mounted and holds the caret. */
         composerFocused: false,
+        /** Empty/non-empty draft edge, published for the branch button's gate. */
+        composerHasDraft: false,
         /** Which idle line is showing; not persisted, so the launch restarts at the first. */
         tipIndex: 0,
         /** The idle line opened in its editor, or null. */
@@ -6668,6 +8066,10 @@ function createDelivery({ ctx, getState, setState, text }) {
         nudgeDraftLabel: '',
         nudgeDraftText: '',
         nudgeDraftError: '',
+        /** The panel's search text; cleared as soon as it is used. */
+        presetQuery: '',
+        /** Whether a pick has shut the panel until the next hover. */
+        presetPanelShut: false,
         ...IDLE_NUDGE_EDIT,
         /** Whether the window shows the settings form in place of its body. */
         settingsOpen: false,
@@ -6788,6 +8190,30 @@ function createDelivery({ ctx, getState, setState, text }) {
         insertPreset,
         sendDraft,
       } = insertion;
+
+      // --- branching ------------------------------------------------------
+
+      /**
+       * The row's branch button: cut a child session at the latest completed
+       * turn, show it, and hand the draft over there. A failure at any step
+       * keeps the draft in the source composer.
+       */
+      const { forkDraft } = createForkActions({
+        ctx,
+        getState: () => state,
+        setState,
+        text,
+        composerHandle,
+        serializeAttachments,
+      });
+
+      /**
+       * Publish draft presence for the branch button. The bridge only reports
+       * the empty/non-empty edge, so typing never re-renders the row.
+       */
+      function setComposerHasDraft(value) {
+        setState({ composerHasDraft: value === true });
+      }
 
       // --- annotations ----------------------------------------------------
 
@@ -7048,6 +8474,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         setNudgeDraftLabel,
         setNudgeDraftText,
         saveNudgeDraft,
+        setPresetQuery,
+        setPresetPanelShut,
         setNudgeEditing,
         startNudgeEdit,
         cancelNudgeEdit,
@@ -7231,6 +8659,10 @@ function createDelivery({ ctx, getState, setState, text }) {
         insertPreset,
         /** The bar's arrow: send the draft now, appending the prompt when missing. */
         sendDraft,
+        /** The branch button: cut a child session and send the draft there. */
+        forkDraft,
+        /** Publish whether the draft holds content (the branch button's gate). */
+        setComposerHasDraft,
         setDelivery,
         effectiveDelivery,
         setTurbo,
@@ -7257,6 +8689,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         cancelNudgeDraft,
         setNudgeDraftLabel,
         setNudgeDraftText,
+        setPresetQuery,
+        setPresetPanelShut,
         saveNudgeDraft,
         /** In-window 编辑 mode: reorder by drag, change one prompt in place. */
         setNudgeEditing,
@@ -8663,789 +10097,6 @@ function createDelivery({ ctx, getState, setState, text }) {
     }
 
 /**
- * The floating window's leaf parts: cards, the note tray and the quick-input form.
- *
- * Every component here is a pure function of its props (and the `t` it is
- * handed); the runtime arrives as callbacks, so these can be read and changed
- * without knowing what else the window holds.
- *
- * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
- */
-
-      /** Keep the caret where it is: clicks on the window must not steal focus. */
-      function keepFocus(event) {
-        event.preventDefault();
-      }
-
-      /**
-       * The shell both annotation cards share: the floating box and the dialog
-       * semantics. Escape in the field leaves, so the card carries no close
-       * button; the bodies differ, the frame does not.
-       */
-      function popupFrame(props) {
-        const { t } = props;
-        return h(
-          'div',
-          {
-            key: props.key,
-            className: props.className ? `dsh-nudge-popup ${props.className}` : 'dsh-nudge-popup',
-            style: props.style,
-            role: 'dialog',
-            'aria-label': t('annotationsTitle'),
-          },
-          ...(props.children ?? []),
-        )
-      }
-
-      /**
-       * The note field both cards share: Enter saves, Shift+Enter keeps typing,
-       * Escape leaves, and typing never re-reads the page selection.
-       */
-      function noteField(props) {
-        const { t } = props;
-        return h('textarea', {
-          key: 'note',
-          ref: props.inputRef,
-          rows: props.rows,
-          className: props.className,
-          value: props.value,
-          placeholder: t('annotationPlaceholder'),
-          'aria-label': t('annotationPlaceholder'),
-          onChange: (event) => props.onChange(event.target.value),
-          onKeyDown: (event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-              event.preventDefault();
-              props.onSubmit();
-            } else if (event.key === 'Escape') {
-              event.preventDefault();
-              props.onDismiss();
-            }
-          },
-        })
-      }
-
-      /** Copy the captured passage; the icon reports the result in place. */
-      const copyIcon = h(
-        'svg',
-        { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
-        h('rect', {
-          x: 5.4,
-          y: 5.4,
-          width: 7.4,
-          height: 7.4,
-          rx: 1.6,
-          stroke: 'currentColor',
-          strokeWidth: 1.3,
-        }),
-        h('path', {
-          d: 'M10.6 5.4V4.2A1.6 1.6 0 0 0 9 2.6H4.2A1.6 1.6 0 0 0 2.6 4.2V9c0 .9.7 1.6 1.6 1.6h1.2',
-          stroke: 'currentColor',
-          strokeWidth: 1.3,
-          strokeLinecap: 'round',
-        }),
-      );
-      const copiedIcon = h(
-        'svg',
-        { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
-        h('path', {
-          d: 'm3.4 8.4 3 3 6.2-6.4',
-          stroke: 'currentColor',
-          strokeWidth: 1.6,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-        }),
-      );
-      const copyFailedIcon = h(
-        'svg',
-        { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
-        h('path', {
-          d: 'M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2',
-          stroke: 'currentColor',
-          strokeWidth: 1.6,
-          strokeLinecap: 'round',
-        }),
-      );
-
-      /**
-       * The selection card: the note field (with the copy icon on its right),
-       * then the answer shortcut and the two verdicts. The verdicts carry a
-       * glyph so the two stay apart without relying on colour alone.
-       *
-       * The shortcut switches with the field: with words typed in it, the card
-       * is being used to ask something, so the same button commits those words
-       * as an ordinary note; only an empty field marks the selection as the
-       * answer. One button, because the two outcomes never apply at once.
-       *
-       * It deliberately does not repeat the quoted passage; the highlight is
-       * where the passage lives.
-       */
-      function CaptureCard(props) {
-        const { t } = props;
-        const copy = props.copy ?? '';
-        const typed = typeof props.note === 'string' && props.note.trim() !== '';
-        return popupFrame({
-          key: props.key,
-          t,
-          style: props.style,
-          children: [
-            h(
-              'div',
-              { key: 'field', className: 'dsh-nudge-popup-field' },
-              noteField({
-                t,
-                inputRef: props.inputRef,
-                rows: 1,
-                className: 'dsh-nudge-annotation-input',
-                value: props.note,
-                onChange: props.onNote,
-                onSubmit: props.onSubmit,
-                onDismiss: props.onDismiss,
-              }),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-nudge-popup-copy',
-                  title: copy === 'done' ? t('copiedShort') : copy === 'failed' ? t('copyFailedShort') : t('copyHint'),
-                  'aria-label': t('copyHint'),
-                  'data-copied': copy === '' ? undefined : copy,
-                  onClick: props.onCopy,
-                },
-                copy === 'done' ? copiedIcon : copy === 'failed' ? copyFailedIcon : copyIcon,
-              ),
-            ),
-            h(
-              'div',
-              { key: 'actions', className: 'dsh-nudge-popup-row' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-nudge-popup-answer',
-                  title: typed ? `${t('addAnnotation')} (Enter)` : t('asAnswerHint'),
-                  'aria-label': typed ? `${t('addAnnotation')} (Enter)` : t('asAnswerHint'),
-                  onClick: typed ? props.onSubmit : props.onAnswer,
-                },
-                typed ? t('addAnnotation') : t('asAnswer'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-nudge-popup-agree',
-                  title: t('agreeHint'),
-                  'aria-label': t('agreeHint'),
-                  onClick: props.onAgree,
-                },
-                h('span', { key: 'sym', className: 'dsh-nudge-popup-sym', 'aria-hidden': true }, '✓'),
-                t('agree'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-nudge-popup-disagree',
-                  title: t('disagreeHint'),
-                  'aria-label': t('disagreeHint'),
-                  onClick: props.onDisagree,
-                },
-                h('span', { key: 'sym', className: 'dsh-nudge-popup-sym', 'aria-hidden': true }, '✕'),
-                t('disagree'),
-              ),
-            ),
-          ],
-        })
-      }
-
-      /**
-       * The in-place editor for one collected note, hung off the passage (or
-       * tray row) that was clicked. It owns the edit, so the window never has
-       * to unfold or grow for it.
-       *
-       * Its body is the capture card's, with the stored note already in the
-       * field: one field, one filled commit, nothing else. The passage is not
-       * repeated — the highlight is the passage, exactly as on the capture
-       * card — and no key legend is spelled out under the actions; Escape and a
-       * press outside still leave. Removal stays, but at the far end of the row
-       * so it is never the button beside 保存.
-       */
-      function EditCard(props) {
-        const { t } = props;
-        return popupFrame({
-          key: props.key,
-          t,
-          style: props.style,
-          className: 'dsh-nudge-edit-popup',
-          children: [
-            noteField({
-              t,
-              inputRef: props.inputRef,
-              rows: 2,
-              className: 'dsh-nudge-annotation-input dsh-nudge-edit-input',
-              value: props.note,
-              onChange: props.onNote,
-              onSubmit: props.onSubmit,
-              onDismiss: props.onDismiss,
-            }),
-            h(
-              'div',
-              { key: 'actions', className: 'dsh-nudge-popup-row' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-nudge-popup-save',
-                  title: t('saveAnnotation'),
-                  onClick: props.onSubmit,
-                },
-                t('saveAnnotation'),
-              ),
-              h(
-                'button',
-                { type: 'button', className: 'dsh-nudge-edit-delete', onClick: props.onDelete },
-                t('deleteAnnotation'),
-              ),
-            ),
-          ],
-        })
-      }
-
-      /**
-       * The in-window form that adds or edits one quick input: title, body and
-       * the two actions. Both callers differ only in which fields they bind and
-       * which class names the form wears, so the shape is written once.
-       */
-      function quickInputForm(props) {
-        const { t } = props;
-        const onKeyDown = (kind) => (event) => {
-          if (event.isComposing) return
-          if (event.key === 'Enter' && (kind === 'single' || event.metaKey === true || event.ctrlKey === true)) {
-            event.preventDefault();
-            props.onSubmit();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            props.onCancel();
-          }
-        };
-        return h(
-          'div',
-          { key: props.key, className: props.className },
-          h(
-            'div',
-            { className: 'dsh-nudge-quick-add-head' },
-            h('span', { className: 'dsh-nudge-field-label' }, props.head),
-          ),
-          h(
-            'label',
-            { className: 'dsh-nudge-quick-add-field' },
-            h('span', { className: 'dsh-nudge-field-label' }, t('quickAddTitle')),
-            h('input', {
-              ref: props.inputRef,
-              type: 'text',
-              value: props.label,
-              placeholder: t('quickAddTitle'),
-              onChange: (event) => props.onLabel(event.target.value),
-              onKeyDown: onKeyDown('single'),
-            }),
-          ),
-          h(
-            'label',
-            { className: 'dsh-nudge-quick-add-field' },
-            h('span', { className: 'dsh-nudge-field-label' }, t('quickAddBody')),
-            h('textarea', {
-              rows: 3,
-              value: props.text,
-              placeholder: t('quickAddBody'),
-              onChange: (event) => props.onText(event.target.value),
-              onKeyDown: onKeyDown('multiline'),
-            }),
-          ),
-          props.error ? h('div', { className: 'dsh-nudge-settings-error', role: 'alert' }, props.error) : null,
-          h(
-            'div',
-            { className: 'dsh-nudge-annotation-actions' },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-nudge-btn',
-                onMouseDown: keepFocus,
-                onPointerDown: keepFocus,
-                onClick: props.onCancel,
-              },
-              t('cancelPreset'),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-nudge-btn primary',
-                onMouseDown: keepFocus,
-                onPointerDown: keepFocus,
-                onClick: props.onSubmit,
-              },
-              t('savePreset'),
-            ),
-          ),
-        )
-      }
-
-      /**
-       * The note tray: one fixed-height list, the guide line and the two write
-       * actions. The fixed height is the point — a note landing must not resize
-       * the window — so the hint and the actions stay mounted when empty.
-       */
-      function AnnotationTray(props) {
-        const { t } = props;
-        const rows =
-          props.annotations.length === 0
-            ? [
-                h(
-                  'div',
-                  {
-                    key: 'annotation-empty',
-                    className: 'dsh-nudge-annotation-hint dsh-nudge-annotation-empty',
-                  },
-                  props.quick ? t('annotationsHint') : t('annotationsOffHint'),
-                ),
-              ]
-            : props.annotations.map((item) =>
-                h(
-                  'div',
-                  { key: item.id, className: 'dsh-nudge-annotation-item' },
-                  h(
-                    'div',
-                    { className: 'dsh-nudge-annotation-item-head' },
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'dsh-nudge-annotation-open',
-                        onClick: (event) =>
-                          props.onOpen(item.id, event?.currentTarget?.getBoundingClientRect?.()),
-                      },
-                      h('span', { className: 'dsh-nudge-annotation-quote', title: item.quote }, item.quote),
-                      item.note !== '' ? h('span', { className: 'dsh-nudge-annotation-note' }, item.note) : null,
-                      item.written === true
-                        ? h('span', { className: 'dsh-nudge-annotation-written' }, t('writtenTag'))
-                        : null,
-                    ),
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'dsh-nudge-annotation-remove',
-                        title: t('deleteAnnotation'),
-                        'aria-label': t('deleteAnnotation'),
-                        onClick: () => props.onRemove(item.id),
-                      },
-                      '×',
-                    ),
-                  ),
-                ),
-              );
-        return h(
-          'div',
-          { className: 'dsh-nudge-module-body' },
-          h(
-            'div',
-            { key: 'annotation-tray', className: 'dsh-nudge-annotation-tray' },
-            h(
-              'div',
-              { key: 'annotation-list', className: 'dsh-nudge-annotation-list', ref: props.listRef },
-              ...rows,
-            ),
-            // Always mounted: the guidance line keeps its height when the first
-            // note arrives, so nothing below it moves.
-            h(
-              'div',
-              {
-                key: 'annotation-hint',
-                className: 'dsh-nudge-annotation-hint dsh-nudge-annotation-guide',
-              },
-              // Only a painted mark can be clicked, so the hint waits for the
-              // quick-notes switch.
-              props.annotations.length > 0 && props.quick ? t('highlightHint') : '',
-            ),
-            // Always mounted too; both buttons simply have nothing to do until a
-            // note is waiting.
-            h(
-              'div',
-              { key: 'annotation-actions', className: 'dsh-nudge-annotation-actions' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-nudge-btn',
-                  disabled: props.pendingNotes === 0,
-                  onClick: props.onWrite,
-                },
-                t('writeAnnotations'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-nudge-btn primary',
-                  disabled: props.pendingNotes === 0,
-                  onClick: props.onSend,
-                },
-                t('sendAnnotations'),
-              ),
-            ),
-          ),
-        )
-      }
-
-/**
- * The in-window prompt row: the chips, the drag geometry and the settle motion.
- *
- * The row is a pure function of its props; the drag helpers are pure functions
- * of the nodes and boxes their caller passes in.
- *
- * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
- */
-
-      /** Whether this browser wants the chip motion (reduced motion users do not). */
-      function chipMotionOn() {
-        try {
-          if (typeof window === 'undefined') return false
-          return window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches !== true
-        } catch {
-          return false
-        }
-      }
-
-      /**
-       * Every chip's box in view coordinates, measured from its layout
-       * (`offsetLeft`/`offsetTop`) rather than its painted rect: a chip that is
-       * still sliding from the previous reorder must not skew the next one.
-       */
-      function chipRowBoxes(row) {
-        if (row === null || row === undefined) return []
-        let base = null;
-        try {
-          base = typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
-        } catch {
-          base = null;
-        }
-        if (base === null) return []
-        const boxes = [];
-        const children = row.children ?? [];
-        for (let index = 0; index < children.length; index += 1) {
-          const node = children[index];
-          const id = node?.dataset?.presetId;
-          if (typeof id !== 'string' || id === '') continue
-          boxes.push({
-            id,
-            node,
-            left: base.left + node.offsetLeft,
-            top: base.top + node.offsetTop,
-            width: node.offsetWidth,
-            height: node.offsetHeight,
-          });
-        }
-        return boxes
-      }
-
-      /**
-       * How far one chip has to travel for its box to land in the new slot:
-       * the layout delta, plus any offset still painted from an earlier pass.
-       */
-      function chipShiftOf(prev, box, axis) {
-        const delta = prev[axis] - box[axis];
-        let painted = box[axis];
-        try {
-          const rect = typeof box.node?.getBoundingClientRect === 'function' ? box.node.getBoundingClientRect() : null;
-          if (rect !== null) painted = rect[axis];
-        } catch {
-          painted = box[axis];
-        }
-        return Math.round(delta + (painted - box[axis]))
-      }
-
-      /** Put the dragged chip under the pointer, whatever slot its layout took. */
-      function paintChipUnderPointer(drag, row) {
-        const node = drag?.node;
-        if (row === null || row === undefined || node === undefined || node === null) return
-        let base = null;
-        try {
-          base = typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
-        } catch {
-          base = null;
-        }
-        if (base === null) return
-        const left = base.left + node.offsetLeft;
-        const top = base.top + node.offsetTop;
-        node.style.transform = `translate(${Math.round(drag.lastX - drag.grabX - left)}px, ${Math.round(
-          drag.lastY - drag.grabY - top,
-        )}px)`;
-      }
-
-      /**
-       * The insertion point the pointer points at, counted against the boxes
-       * frozen at the start of the drag. The row does not move while dragging,
-       * so the same pointer position always yields the same slot.
-       */
-      function chipTargetAt(drag) {
-        return chipSlotAt(drag.boxes ?? [], drag.id, drag.lastX, drag.lastY)
-      }
-
-      /** The caret that shows the slot above, drawn on the frozen boxes. */
-      function chipCaretAt(drag, index, row) {
-        if (row === null || row === undefined || drag === null) return null
-        const rest = (drag.boxes ?? []).filter((box) => box.id !== drag.id);
-        if (rest.length === 0) return null
-        let base = null;
-        try {
-          base = typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
-        } catch {
-          base = null;
-        }
-        if (base === null) return null
-        const box = index < rest.length ? rest[index] : rest[rest.length - 1];
-        const left = index < rest.length ? box.left - base.left - 2 : box.left + box.width - base.left;
-        return {
-          left: `${Math.round(left)}px`,
-          top: `${Math.round(box.top - base.top)}px`,
-          height: `${Math.round(box.height)}px`,
-        }
-      }
-
-      /**
-       * The drag one press on a chip starts, or null when the press is not one.
-       * The row's boxes are read once, when the press becomes a drag, so a later
-       * reorder cannot move the slot under a still pointer.
-       */
-      function chipDragFrom(event, presetId) {
-        if (event === undefined || event === null) return null
-        if (event.button !== undefined && event.button !== 0) return null
-        if (typeof event.clientX !== 'number' || typeof event.clientY !== 'number') return null
-        const node = event.currentTarget;
-        if (node === undefined || node === null) return null
-        if (typeof node.setPointerCapture === 'function' && event.pointerId !== undefined) {
-          try {
-            node.setPointerCapture(event.pointerId);
-          } catch {
-            /* capture is best effort */
-          }
-        }
-        let rect = null;
-        try {
-          rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
-        } catch {
-          rect = null;
-        }
-        return {
-          id: presetId,
-          node,
-          pointerId: event.pointerId,
-          startX: event.clientX,
-          startY: event.clientY,
-          lastX: event.clientX,
-          lastY: event.clientY,
-          grabX: rect === null ? 0 : event.clientX - rect.left,
-          grabY: rect === null ? 0 : event.clientY - rect.top,
-          moved: false,
-          /** The row's boxes, read once: the drag is decided against them. */
-          boxes: null,
-          /** Insertion point among the other chips, or null before the first move. */
-          target: null,
-        }
-      }
-
-      /** Let a dropped chip slide from under the pointer back into its slot. */
-      function settleChipNode(node) {
-        if (node === undefined || node === null) return
-        let from = '';
-        try {
-          from = typeof window === 'undefined' ? '' : window.getComputedStyle(node).transform;
-        } catch {
-          from = '';
-        }
-        node.style.transform = '';
-        if (from === '' || from === 'none' || chipMotionOn() !== true) return
-        if (typeof node.animate !== 'function') return
-        try {
-          node.animate([{ transform: from }, { transform: 'none' }], {
-            duration: CHIP_SETTLE_MS,
-            easing: 'ease-out',
-          });
-        } catch {
-          /* the motion is decoration */
-        }
-      }
-
-      /** One 12px stroke glyph, drawn in a half's hit area and revealed on hover. */
-      function chipGlyph(half, d) {
-        return h(
-          'svg',
-          {
-            className: `dsh-nudge-chip-ico ${half}`,
-            viewBox: '0 0 12 12',
-            width: 10,
-            height: 10,
-            fill: 'none',
-            stroke: 'currentColor',
-            'stroke-width': 1.6,
-            'stroke-linecap': 'round',
-            'stroke-linejoin': 'round',
-            'aria-hidden': 'true',
-          },
-          h('path', { d }),
-        )
-      }
-
-      /** One half of a resting chip: a hit area that only shows its glyph on hover. */
-      function chipHalf(preset, half, label, d, onClick) {
-        return h(
-          'button',
-          {
-            key: half,
-            type: 'button',
-            className: `dsh-nudge-chip-side ${half}`,
-            'aria-label': `${label}：${preset.label}`,
-            onMouseDown: keepFocus,
-            onClick,
-          },
-          chipGlyph(half, d),
-        )
-      }
-
-      /**
-       * A resting chip: the name alone, with two half-width hit areas that show
-       * their glyphs only on hover. The left half writes the prompt into the
-       * draft; the right half appends it and sends. The pill never changes size,
-       * so the row never moves.
-       */
-      function chipPill(preset, active, t, props) {
-        return h(
-          'span',
-          {
-            key: preset.id,
-            'data-preset-id': preset.id,
-            className: `dsh-nudge-chip dsh-nudge-chip-pill${active ? ' active' : ''}`,
-            title: `${preset.label}\n${preset.text}`,
-          },
-          h('span', { className: 'dsh-nudge-chip-label' }, preset.label),
-          chipHalf(preset, 'l', t('insert'), 'M6 2.5v7M2.5 6h7', () => props.onWrite(preset.id)),
-          chipHalf(preset, 'r', t('sendPrompt'), 'M6 9.5V2.5M2.8 5.6 6 2.4l3.2 3.2', () => props.onSend(preset.id)),
-        )
-      }
-
-      /**
-       * The quick-input row: one chip per enabled entry, plus the add and edit
-       * chips. At rest a chip is a name with two halves that name themselves on
-       * hover. In edit mode a chip is a drag handle: a press starts a drag, a
-       * release without movement opens that entry, and Enter/left/right do the
-       * same from the keyboard. The row itself never reorders mid-drag; the drop
-       * commits once.
-       */
-      function ChipRow(props) {
-        const { t } = props;
-        return h(
-          'div',
-          {
-            ref: props.rowRef,
-              className: `dsh-nudge-presets${props.editing ? ' editing' : ''}`,
-              role: 'group',
-              'aria-label': t('preset'),
-            },
-            ...props.presets.map((preset) =>
-              props.editing
-                ? h(
-                    'button',
-                    {
-                      key: preset.id,
-                      type: 'button',
-                      'data-preset-id': preset.id,
-                      className: `dsh-nudge-chip${props.activeId === preset.id ? ' active' : ''} dsh-nudge-chip-drag${
-                        props.editingId === preset.id ? ' editing' : ''
-                      }`,
-                      title: t('editChipHint'),
-                      'aria-label': `${t('editPreset')}：${preset.label}`,
-                      onMouseDown: keepFocus,
-                      onPointerDown: (event) => props.onBeginDrag(event, preset),
-                      onPointerMove: props.onMoveDrag,
-                      onPointerUp: (event) => props.onEndDrag(event, true),
-                      onPointerCancel: (event) => props.onEndDrag(event, false),
-                      // Keys do what the pointer does: Enter opens the entry,
-                      // the arrows hand it to its neighbour. A drag release
-                      // also fires a click, so the pointer path stays off
-                      // `onClick` on purpose.
-                      onKeyDown: (event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          props.onEdit(preset.id);
-                          return
-                        }
-                        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-                        event.preventDefault();
-                        const live = props.presets.map((item) => item.id);
-                        const from = live.indexOf(preset.id);
-                        const to = from + (event.key === 'ArrowRight' ? 1 : -1);
-                        if (from < 0 || to < 0 || to >= live.length) return
-                        props.onMoveBeside(preset.id, live[to], event.key === 'ArrowRight');
-                      },
-                    },
-                    [
-                      h('span', { key: 'grip', className: 'dsh-nudge-chip-grip', 'aria-hidden': 'true' }, '⠿'),
-                      preset.label,
-                    ],
-                  )
-                : chipPill(preset, props.activeId === preset.id, t, props),
-            ),
-            props.caretStyle === null
-              ? null
-              : h('span', {
-                  key: 'drop-caret',
-                  className: 'dsh-nudge-chip-caret',
-                  style: props.caretStyle,
-                  'aria-hidden': 'true',
-                }),
-            props.presets.length === 0
-              ? h(
-                  'span',
-                  { key: 'no-presets', className: 'dsh-nudge-presets-empty' },
-                  t(props.allCount === 0 ? 'presetsEmpty' : 'presetsAllDisabled'),
-                )
-              : null,
-            h(
-              'button',
-              {
-                key: 'add-preset',
-                type: 'button',
-                className: 'dsh-nudge-chip dsh-nudge-chip-add',
-                title: t('addPreset'),
-                'aria-label': t('addPreset'),
-                'aria-expanded': props.draftOpen,
-                onMouseDown: keepFocus,
-                onPointerDown: keepFocus,
-                onClick: props.onAdd,
-              },
-              `＋ ${t('quickAdd')}`,
-            ),
-            props.presets.length > 0
-              ? h(
-                  'button',
-                  {
-                    key: 'edit-presets',
-                    type: 'button',
-                    className: `dsh-nudge-chip dsh-nudge-chip-edit${props.editing ? ' active' : ''}`,
-                    title: t('quickEditHint'),
-                    'aria-label': t('quickEditHint'),
-                    'aria-pressed': props.editing ? 'true' : 'false',
-                    onMouseDown: keepFocus,
-                    onPointerDown: keepFocus,
-                    onClick: props.onToggleEdit,
-                  },
-                  `✎ ${t('quickEdit')}`,
-                )
-              : null,
-        )
-      }
-
-/**
  * The floating window's render tree.
  *
  * The pill, the card, the modules and the overlays that hang off it.
@@ -9503,16 +10154,6 @@ function createDelivery({ ctx, getState, setState, text }) {
         const noteListRef = React.useRef(null);
         const quickAddInputRef = React.useRef(null);
         const quickEditInputRef = React.useRef(null);
-        /** The chip row: its children hold the layout a reorder is measured from. */
-        const chipRowRef = React.useRef(null);
-        /** One chip drag in flight; a ref, because a drag must not re-render. */
-        const chipDragRef = React.useRef(null);
-        /** Chip boxes captured before a reorder, replayed by the FLIP pass below. */
-        const chipFlipRef = React.useRef(null);
-        /** Where the dropped chip was painted, so the drop can animate from there. */
-        const chipSettleRef = React.useRef(null);
-        /** Insertion slot the drag currently points at, or null; the caret renders it. */
-        const [chipDropIndex, setChipDropIndex] = React.useState(null);
         // The selection card is a writing box: opening it puts the caret straight
         // into the note field so the user can type without clicking first.
         //
@@ -9597,59 +10238,7 @@ function createDelivery({ ctx, getState, setState, text }) {
             /* unfocusable */
           }
         }, [state.nudgeEditId]);
-        /** Order of the prompt list; a change is what a drag's FLIP pass reacts to. */
-        const chipOrderKey = state.presets.map((preset) => preset.id).join('|');
-        // The row is frozen for the whole drag: nothing reorders until the drop, so
-        // a long chip can no longer change the wrapping under the pointer and flip
-        // the target slot back and forth. What is left is the drop itself — the
-        // row takes its new order in one commit, and this pass animates it: the
-        // displaced chips from the boxes they had, the dropped chip from wherever
-        // the pointer left it.
-        useLayoutFocus(() => {
-          const before = chipFlipRef.current;
-          chipFlipRef.current = null;
-          const settle = chipSettleRef.current;
-          chipSettleRef.current = null;
-          const dropped = settle === null ? null : settle.node;
-          if (before !== null && chipMotionOn()) {
-            for (const box of chipRowLayout()) {
-              if (box.node === dropped) continue
-              const prev = before.get(box.id);
-              if (prev === undefined) continue
-              const dx = chipShiftOf(prev, box, 'left');
-              const dy = chipShiftOf(prev, box, 'top');
-              if (dx === 0 && dy === 0) continue
-              if (typeof box.node?.animate !== 'function') continue
-              try {
-                box.node.animate(
-                  [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
-                  { duration: CHIP_SHIFT_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
-                );
-              } catch {
-                /* the motion is decoration */
-              }
-            }
-          }
-          if (settle !== null && chipMotionOn() && typeof settle.node?.animate === 'function') {
-            const box = chipRowLayout().find((item) => item.node === settle.node);
-            if (box !== undefined) {
-              const dx = Math.round(settle.left - box.left);
-              const dy = Math.round(settle.top - box.top);
-              if (dx !== 0 || dy !== 0) {
-                try {
-                  settle.node.animate(
-                    [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
-                    { duration: CHIP_SETTLE_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
-                  );
-                } catch {
-                  /* the motion is decoration */
-                }
-              }
-            }
-          }
-          const dragging = chipDragRef.current;
-          if (dragging !== null && dragging.moved === true) paintChipUnderPointer(dragging, chipRowRef.current);
-        }, [chipOrderKey]);
+
         // The status row is never empty: a change message wins while its timer
         // runs, otherwise the idle lines take turns.
         React.useEffect(() => {
@@ -9734,8 +10323,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         const livePresets = state.presets.filter((preset) => preset.enabled !== false);
         /** The window's own edit mode: drag to reorder, click one to change it. */
         const editing = state.nudgeEditing === true;
-        /** The caret the row shows while a chip is being dragged, or null. */
-        const chipCaretStyle = editing && chipDropIndex !== null ? chipCaretAt(chipDragRef.current, chipDropIndex, chipRowRef.current) : null;
+        /** The row's drag controller and caret, shared with the composer panel. */
+        const chipRow = useChipRow(runtime, livePresets, editing);
         /** The entry the in-window editor is about, or null once it is disabled. */
         const editingPreset =
           state.nudgeEditId === null
@@ -9761,127 +10350,6 @@ function createDelivery({ ctx, getState, setState, text }) {
               : t('ask');
         const askTitle = insertMode ? t('insertHint') : t('askHint');
 
-        /** The row's boxes; the drag is judged against the copy frozen at its start. */
-        function chipRowLayout() {
-          return chipRowBoxes(chipRowRef.current)
-        }
-
-        /**
-         * Which slot the pointer is pointing at, counted against the boxes frozen
-         * at the start of the drag: the row does not move while dragging, so the
-         * same pointer position always yields the same slot — that is what stops
-         * a wide chip from flipping its neighbours back and forth. The index is
-         * an insertion point among the *other* chips, which is the same thing the
-         * drop needs.
-         */
-        function updateChipTarget(drag) {
-          if ((drag.boxes ?? []).length < 2) return
-          const index = chipTargetAt(drag);
-          if (drag.target === index) return
-          drag.target = index;
-          setChipDropIndex(index);
-        }
-
-        /** Begin a press on a chip in edit mode; it becomes a drag past a few px. */
-        function beginChipDrag(event, preset) {
-          if (state.nudgeEditing !== true) return
-          const drag = chipDragFrom(event, preset.id);
-          if (drag !== null) chipDragRef.current = drag;
-        }
-
-        /** Follow the pointer once a press has travelled far enough to be a drag. */
-        function moveChipDrag(event) {
-          const drag = chipDragRef.current;
-          if (drag === null) return
-          if (typeof event?.clientX !== 'number' || typeof event?.clientY !== 'number') return
-          drag.lastX = event.clientX;
-          drag.lastY = event.clientY;
-          if (drag.moved !== true) {
-            if (Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY) < CHIP_DRAG_SLOP) return
-            drag.moved = true;
-            drag.boxes = chipRowLayout();
-            try {
-              drag.node?.classList?.add('dragging');
-            } catch {
-              /* the lift is decoration */
-            }
-          }
-          paintChipUnderPointer(drag, chipRowRef.current);
-          if (drag.boxes !== null) updateChipTarget(drag);
-        }
-
-        /**
-         * End a press in edit mode. A press that never moved is a click: it opens
-         * that entry's editor. One that moved is a drop: the list is committed to
-         * the slot the caret was showing, and the row animates into it.
-         */
-        function endChipDrag(event, openEditor) {
-          const drag = chipDragRef.current;
-          if (drag === null) return
-          chipDragRef.current = null;
-          if (typeof drag.node?.releasePointerCapture === 'function' && drag.pointerId !== undefined) {
-            try {
-              drag.node.releasePointerCapture(drag.pointerId);
-            } catch {
-              /* already released */
-            }
-          }
-          try {
-            drag.node?.classList?.remove('dragging');
-          } catch {
-            /* decoration */
-          }
-          setChipDropIndex(null);
-          if (drag.moved === true) {
-            dropChip(drag);
-            return
-          }
-          if (openEditor !== false) runtime.startNudgeEdit(drag.id);
-        }
-
-        /**
-         * Commit the drop. The row was frozen for the whole drag, so the boxes
-         * read at its start are still the ones the pointer was judged against:
-         * the target index is an insertion point among the *other* chips, and the
-         * same index is what the order needs. One commit here, and the layout
-         * effect animates the row into it.
-         */
-        function dropChip(drag) {
-          const node = drag.node;
-          let left = null;
-          let top = null;
-          try {
-            const rect = typeof node?.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
-            if (rect !== null) {
-              left = rect.left;
-              top = rect.top;
-            }
-          } catch {
-            left = null;
-            top = null;
-          }
-          const rest = (drag.boxes ?? []).filter((box) => box.id !== drag.id);
-          const target = drag.target;
-          if (rest.length === 0 || target === null || target === undefined || left === null) {
-            settleChipNode(node);
-            return
-          }
-          const live = state.presets.filter((preset) => preset.enabled !== false).map((preset) => preset.id);
-          const current = live.indexOf(drag.id);
-          // Dropping on the slot the chip already occupies changes nothing.
-          if (current < 0 || target === current) {
-            settleChipNode(node);
-            return
-          }
-          chipFlipRef.current = new Map((drag.boxes ?? []).map((box) => [box.id, box]));
-          chipSettleRef.current = { node, left, top };
-          if (node !== undefined && node !== null) node.style.transform = '';
-          const anchor = target < rest.length ? rest[target] : rest[rest.length - 1];
-          if (runtime.movePresetBeside(drag.id, anchor.id, target >= rest.length) !== true) {
-            chipFlipRef.current = null;
-            chipSettleRef.current = null;
-          }
-        }
 
         /** Hover/focus handlers for the explanation bubble of one control. */
         const tipProps = (key) => ({
@@ -10471,21 +10939,21 @@ function createDelivery({ ctx, getState, setState, text }) {
                 activeId: state.presetId,
                 editing,
                 editingId: state.nudgeEditId,
-                caretStyle: chipCaretStyle,
+                caretStyle: chipRow.caretStyle,
                 draftOpen: state.nudgeDraftOpen === true,
                 allCount: state.presets.length,
-                rowRef: chipRowRef,
+                rowRef: chipRow.rowRef,
                 onWrite: (id) => runtime.chipInsert(id),
                 onSend: (id) => runtime.chipSend(id),
                 onEdit: (id) => runtime.startNudgeEdit(id),
                 onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
-                onBeginDrag: (event, preset) => beginChipDrag(event, preset),
-                onMoveDrag: moveChipDrag,
-                onEndDrag: (event, openEditor) => endChipDrag(event, openEditor),
+                onBeginDrag: (event, preset) => chipRow.begin(event, preset),
+                onMoveDrag: chipRow.move,
+                onEndDrag: (event, openEditor) => chipRow.end(event, openEditor),
                 onAdd: () => runtime.startNudgeDraft(),
                 onToggleEdit: () => runtime.setNudgeEditing(!editing),
               }),
-              state.nudgeEditId !== null && editingPreset !== null
+              state.nudgeFormFrom !== 'bar' && state.nudgeEditId !== null && editingPreset !== null
                 ? quickInputForm({
                     key: 'quick-edit',
                     t,
@@ -10501,7 +10969,7 @@ function createDelivery({ ctx, getState, setState, text }) {
                     onCancel: () => runtime.cancelNudgeEdit(),
                   })
                 : null,
-              state.nudgeDraftOpen === true
+              state.nudgeFormFrom !== 'bar' && state.nudgeDraftOpen === true
                 ? quickInputForm({
                     key: 'quick-add',
                     t,
@@ -10576,6 +11044,7 @@ function createDelivery({ ctx, getState, setState, text }) {
  *  - `ctx.uiSession.sessionStatus` — running / pending-interaction facts for the wait state.
  *  - `ctx.remote.session.prompt` — the composer's own delivery path (mode: queue = followup, steer).
  *  - `conversation.input.left`   — the composer's left row: the pinned prompts ride it.
+ *  - `ctx.sessions.fork` + `ctx.uiWorkspace.openSession` — the row's branch button.
  *
  * Nothing is written to the page outside this component's own root, and the
  * bundle keeps no DOM of its own: unmounting the slot removes the window.
@@ -10584,7 +11053,7 @@ function createDelivery({ ctx, getState, setState, text }) {
  */
 
     const name = ENTRY;
-    const inject = ['slots', 'sessions', 'uiSession', 'remote', 'locale', 'shortcuts'];
+    const inject = ['slots', 'sessions', 'uiSession', 'remote', 'locale', 'shortcuts', 'uiWorkspace'];
 
     /**
      * Mount the Client half.

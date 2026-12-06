@@ -670,6 +670,15 @@ function expandTree(node) {
   )
   check('edit: every live chip is a handle', (findAllByClass(View(), 'dsh-nudge-chip-drag') ?? []).length, 3)
   check('edit: arming alone keeps the order', ids().join(','), 'brief,fast,four-line')
+  // A handle keeps the resting pill's box: same classes, same capped label,
+  // no halves. Anything that widens it would rewrap the row on arming.
+  const handles = findAllByClass(View(), 'dsh-nudge-chip-drag') ?? []
+  check(
+    'edit: every handle keeps the pill box',
+    handles.every((item) => item.props.className.includes('dsh-nudge-chip-pill') && (findAllByClass(item, 'dsh-nudge-chip-label') ?? []).length === 1),
+    true,
+  )
+  check('edit: no handle keeps the halves', handles.some((item) => (findAllByClass(item, 'dsh-nudge-chip-side') ?? []).length > 0), false)
 
   // A press that never travels is a click on that entry: it opens the editor.
   const node = {
@@ -2831,7 +2840,7 @@ function countedFlowItem(key, text, counter) {
 
   const writes = []
   booted.runtime.attachComposer({ readDraft: () => '已有内容', setDraft: (value) => writes.push(value) })
-  findAllByClass(bar, 'dsh-nudge-bar-insert')[0]?.props?.onClick?.()
+  findByClass(bar, 'dsh-nudge-bar-item')?.props?.onClick?.()
   check('input bar: one click appends on a new line', writes[0], '已有内容\n' + first.text)
 
   check('input bar: the window place does not gate the bar', booted.runtime.setPresetEnabled(first.id, false), true)
@@ -2861,20 +2870,50 @@ function countedFlowItem(key, text, counter) {
   check('input bar: four chips, the rest stay out of the row', (findAllByClass(full, 'dsh-nudge-bar-chip') ?? []).length, 4)
   check('input bar: the all entry is a list button', Boolean(findByClass(full, 'dsh-nudge-bar-all-btn')), true)
   const total = booted.runtime.getSnapshot().presets.length
-  check('input bar: the panel lists every quick input', (findAllByClass(full, 'dsh-nudge-bar-all-pick') ?? []).length, total)
-  check('input bar: every row carries a send arrow', (findAllByClass(full, 'dsh-nudge-bar-all-send') ?? []).length, total)
+  check('input bar: the panel lists every quick input as a chip', (findAllByClass(full, 'dsh-nudge-chip-pill') ?? []).length, total)
+  check('input bar: every panel chip is one control', (findAllByClass(full, 'dsh-nudge-chip-side') ?? []).length, 0)
+  check('input bar: the panel is the window row', Boolean(findByClass(full, 'dsh-nudge-presets')), true)
+  check('input bar: the panel carries the add chip', Boolean(findByClass(full, 'dsh-nudge-chip-add')), true)
   writes.length = 0
-  findAllByClass(full, 'dsh-nudge-bar-all-pick')[0]?.props?.onClick?.({})
+  const panelChips = findAllByClass(full, 'dsh-nudge-chip-pill') ?? []
+  panelChips[0]?.props?.onClick?.()
   check(
-    'input bar: a row writes its prompt on a new line',
+    'input bar: a panel chip writes its prompt on a new line',
     writes[0],
     '已有内容\n' + booted.runtime.getSnapshot().presets[0].text,
   )
   check(
-    'input bar: a row can send instead',
-    typeof findAllByClass(full, 'dsh-nudge-bar-all-send')[0]?.props?.onClick,
+    'input bar: a panel chip carries the send key too',
+    typeof panelChips[0]?.props?.onKeyDown,
     'function',
   )
+  findByClass(full, 'dsh-nudge-chip-add')?.props?.onClick?.()
+  check('input bar: the add chip opens the form in the panel', Boolean(findByClass(entry.Component(), 'dsh-nudge-quick-add')), true)
+  booted.runtime.cancelNudgeDraft()
+  findByClass(entry.Component(), 'dsh-nudge-chip-edit')?.props?.onClick?.()
+  const dragRow = entry.Component()
+  check('input bar: the edit chip turns the panel into handles', (findAllByClass(dragRow, 'dsh-nudge-chip-drag') ?? []).length, total)
+  check(
+    'input bar: every panel handle keeps the pill box',
+    (findAllByClass(dragRow, 'dsh-nudge-chip-drag') ?? []).every((item) => item.props.className.includes('dsh-nudge-chip-pill')),
+    true,
+  )
+  check('input bar: an open editor holds the panel open', Boolean(findByClass(dragRow, 'dsh-nudge-bar-all-open')), true)
+  booted.runtime.setNudgeEditing(false)
+  // The two surfaces share the edit state, so the form has to stay on the side
+  // that opened it: a window editor never shows up in the panel and the
+  // panel's add form never shows up in the window.
+  const firstId = booted.runtime.getSnapshot().presets[0].id
+  check(
+    'input bar: a window editor stays out of the panel',
+    booted.runtime.startNudgeEdit(firstId) === true && !findByClass(entry.Component(), 'dsh-nudge-quick-edit'),
+    true,
+  )
+  booted.runtime.cancelNudgeEdit()
+  booted.runtime.startNudgeDraft('bar')
+  const View = booted.registrations.find((item) => item.entry.name === 'shell.overlay').Component
+  check('window: the panel form stays out of the window', !findByClass(View(), 'dsh-nudge-quick-add'), true)
+  booted.runtime.cancelNudgeDraft()
 }
 
 {
@@ -2896,8 +2935,8 @@ function countedFlowItem(key, text, counter) {
 
 
 {
-  // The pill is one control with two halves: the left appends, the right
-  // appends and sends. They are separate actions — one insert and one send.
+  // One press, two depths: a click writes the prompt in, a hold writes and
+  // sends. The keyboard mirrors it with Enter and Ctrl+Enter.
   const booted = await boot({})
   booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
   await tick()
@@ -2912,20 +2951,15 @@ function countedFlowItem(key, text, counter) {
   })
   const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
   const tree = entry.Component()
-  const chip = findAllByClass(tree, 'dsh-nudge-bar-insert')[0]
-  const send = findAllByClass(tree, 'dsh-nudge-bar-send')[0]
+  const chip = findByClass(tree, 'dsh-nudge-bar-item')
+  check('bar: a pinned prompt is one pill', Boolean(chip), true)
+  check('bar: the pill carries no halves', (findAllByClass(tree, 'dsh-nudge-bar-side') ?? []).length, 0)
   chip?.props?.onClick?.()
-  check('bar: a pill carries two halves', (findAllByClass(tree, 'dsh-nudge-bar-side') ?? []).length, 2)
-  check('bar: each half carries an icon', (findAllByClass(tree, 'dsh-nudge-bar-ico') ?? []).length, 2)
+  check('bar: a click writes the prompt in', draft, '已有内容\n' + preset.text)
+  check('bar: writing makes the preset current', booted.runtime.getSnapshot().presetId, preset.id)
+  chip?.props?.onKeyDown?.({ key: 'Enter', ctrlKey: true, preventDefault() {} })
   check(
-    'bar: the halves announce their action',
-    (findAllByClass(tree, 'dsh-nudge-bar-side') ?? []).map((item) => item.props?.['aria-label']).join('/'),
-    `写入输入框：${preset.label}/发送：${preset.label}`,
-  )
-  check('bar: the left half appends', draft, '已有内容\n' + preset.text)
-  send?.props?.onClick?.()
-  check(
-    'bar: the arrow sends the draft with the prompt',
+    'bar: ctrl+enter sends the draft with the prompt',
     booted.calls.prompt[0]?.request?.content?.[0]?.text,
     '已有内容\n' + preset.text,
   )
@@ -2933,8 +2967,8 @@ function countedFlowItem(key, text, counter) {
   await sleep(320)
   const stats = JSON.parse(booted.localStorage.getItem('dsh-nudge:stats') ?? '{}')
   const today = Object.keys(stats.days ?? {}).sort().at(-1)
-  check('bar: the label counts one insert', stats.days?.[today]?.insert, 1)
-  check('bar: the arrow counts one send', stats.days?.[today]?.send, 1)
+  check('bar: the click counts one insert', stats.days?.[today]?.insert, 1)
+  check('bar: the send counts one send', stats.days?.[today]?.send, 1)
 }
 
 {
@@ -2961,7 +2995,7 @@ function countedFlowItem(key, text, counter) {
   })
   const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
   const tree = entry.Component()
-  findAllByClass(tree, 'dsh-nudge-bar-send')[0]?.props?.onClick?.()
+  findByClass(tree, 'dsh-nudge-bar-item')?.props?.onKeyDown?.({ key: 'Enter', ctrlKey: true, preventDefault() {} })
   await sleep(20)
   const content = booted.calls.prompt[0]?.request?.content ?? []
   check('bar: the picture rides with the text', content.map((part) => part.type).join(','), 'text,image')
@@ -2992,7 +3026,7 @@ function countedFlowItem(key, text, counter) {
   })
   const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
   const tree = entry.Component()
-  findAllByClass(tree, 'dsh-nudge-bar-send')[0]?.props?.onClick?.()
+  findByClass(tree, 'dsh-nudge-bar-item')?.props?.onKeyDown?.({ key: 'Enter', ctrlKey: true, preventDefault() {} })
   await sleep(20)
   const content = booted.calls.prompt[0]?.request?.content ?? []
   check('bar: an unready picture sends the text alone', content.map((part) => part.type).join(','), 'text')
@@ -3013,9 +3047,16 @@ function countedFlowItem(key, text, counter) {
   check('turbo hides the primary button', findByClass(tree, 'dsh-nudge-ask'), null)
   check('turbo shows no double-click hint line', findByClass(tree, 'dsh-nudge-turbo-hint'), null)
   check(
-    'turbo leaves the chip halves alone',
+    'turbo leaves the chip halves gone',
     (findAllByClass(tree, 'dsh-nudge-chip-side') ?? []).length,
-    (findAllByClass(tree, 'dsh-nudge-chip-pill') ?? []).length * 2,
+    0,
+  )
+  check(
+    'turbo keeps every chip pressable',
+    (findAllByClass(tree, 'dsh-nudge-chip-pill') ?? []).every(
+      (item) => typeof item.props?.onClick === 'function',
+    ),
+    true,
   )
 
   const settings = booted.registrations.find((item) => item.entry.name === 'settings.section')
@@ -3029,9 +3070,9 @@ function countedFlowItem(key, text, counter) {
 }
 
 {
-  // A window chip is one pill with two halves at rest: the left writes the
-  // prompt into the draft, the right appends it and sends. Both make the
-  // preset current, and neither depends on turbo.
+  // A window chip is one pill: a click writes the prompt into the draft, a
+  // hold writes it and sends, and the keyboard does the same with Enter and
+  // Ctrl+Enter. Both make the preset current.
   const booted = await boot({})
   booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
   await tick()
@@ -3046,23 +3087,66 @@ function countedFlowItem(key, text, counter) {
   const View = booted.registrations.find((item) => item.entry.name === 'shell.overlay').Component
   const pill = findAllByClass(View(), 'dsh-nudge-chip-pill').find((item) => item.props['data-preset-id'] === 'fast')
   check('window: a resting chip is one pill', Boolean(pill), true)
-  const halves = findAllByClass(pill, 'dsh-nudge-chip-side') ?? []
-  check('window: the pill carries two halves', halves.length, 2)
-  check('window: each half hides its glyph until hover', (findAllByClass(pill, 'dsh-nudge-chip-ico') ?? []).length, 2)
-  const left = halves.find((item) => item.props.className.includes(' l'))
-  const right = halves.find((item) => item.props.className.includes(' r'))
-  left?.props?.onClick?.()
-  check('window: the left half writes', draft, preset.text)
+  check('window: the pill carries no halves', (findAllByClass(pill, 'dsh-nudge-chip-side') ?? []).length, 0)
+  pill?.props?.onClick?.()
+  check('window: a click writes', draft, preset.text)
   check('window: writing makes the preset current', booted.runtime.getSnapshot().presetId, 'fast')
-  right?.props?.onClick?.()
+  pill?.props?.onKeyDown?.({ key: 'Enter', ctrlKey: true, preventDefault() {} })
   await tick()
   check(
-    'window: the right half sends with the prompt',
+    'window: ctrl+enter sends with the prompt',
     booted.calls.prompt[0]?.request?.content?.[0]?.text,
     preset.text,
   )
   check('window: sending clears the draft', draft, '')
 }
+
+// --- a held press: one send, and no write on the release ----------------
+
+{
+  const booted = await boot({})
+  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '会话 A', retainedBy: { mainView: 1 } } } })
+  await tick()
+  const preset = booted.runtime.getSnapshot().presets[0]
+  booted.runtime.setPresetPinned(preset.id, true)
+  let draft = '已有内容'
+  booted.runtime.attachComposer({
+    readDraft: () => draft,
+    setDraft: (value) => {
+      draft = value
+    },
+  })
+  const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
+
+  // A press and release inside the hold window is a plain write.
+  const quickNode = { dataset: {} }
+  const quickChip = findByClass(entry.Component(), 'dsh-nudge-bar-item')
+  quickChip?.props?.onPointerDown?.({ currentTarget: quickNode })
+  check('hold: the press starts the charge', quickNode.dataset.charging, '1')
+  quickChip?.props?.onPointerUp?.()
+  check('hold: a release before the end stops the charge', quickNode.dataset.charging, undefined)
+  quickChip?.props?.onClick?.({ currentTarget: quickNode })
+  check('hold: a short press writes once', draft, '已有内容\n' + preset.text)
+  check('hold: a short press sends nothing', booted.calls.prompt.length, 0)
+
+  // Holding past the window sends while the pointer is still down, and the
+  // click the release fires must not write a second copy.
+  draft = '已有内容'
+  const heldNode = { dataset: {} }
+  const heldChip = findByClass(entry.Component(), 'dsh-nudge-bar-item')
+  heldChip?.props?.onPointerDown?.({ currentTarget: heldNode })
+  check('hold: a held press keeps charging', heldNode.dataset.charging, '1')
+  await sleep(520)
+  check(
+    'hold: a held press sends the draft with the prompt',
+    booted.calls.prompt[0]?.request?.content?.[0]?.text,
+    '已有内容\n' + preset.text,
+  )
+  check('hold: the charge ends with the send', heldNode.dataset.charging, undefined)
+  heldChip?.props?.onClick?.({ currentTarget: heldNode })
+  check('hold: the release does not write again', draft, '')
+}
+
 
 // --- every launch paints the pill, pinned to one side -------------------
 
@@ -4707,6 +4791,230 @@ function statefulSection(Component) {
 
   process.env.DSH_HOME = previousHome
   await rm(home, { recursive: true, force: true })
+}
+
+// --- branch button: cut a child session and take the draft along ---------
+
+{
+  const setup = async (options = {}) => {
+    const booted = await boot(options)
+    booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '源会话', retainedBy: { mainView: 1 } } } })
+    const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
+    const box = { draft: '', removed: [], ids: [] }
+    booted.runtime.attachComposer({
+      readDraft: () => box.draft,
+      setDraft: (value) => {
+        box.draft = value
+      },
+      readAttachments: () => box.ids,
+      removeAttachment: (id) => box.removed.push(id),
+    })
+    return { booted, entry, box }
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  {
+    const { booted, entry, box } = await setup()
+    check('branch: the row is registered', Boolean(entry), true)
+    check('branch: the gate starts closed', booted.runtime.getSnapshot().composerHasDraft, false)
+    check(
+      'branch: an empty draft disables the button',
+      findByClass(entry.Component(), 'dsh-nudge-bar-fork')?.props?.disabled,
+      true,
+    )
+    check('branch: an empty press starts nothing', booted.runtime.forkDraft(), false)
+    check('branch: no child is cut on an empty press', booted.calls.fork.length, 0)
+
+    booted.runtime.setComposerHasDraft(true)
+    box.draft = '帮我看看这个方案'
+    check(
+      'branch: a draft enables the button',
+      findByClass(entry.Component(), 'dsh-nudge-bar-fork')?.props?.disabled,
+      false,
+    )
+    check('branch: the press starts', booted.runtime.forkDraft(), true)
+    await settle()
+    check('branch: the source session is forked', booted.calls.fork[0]?.sessionId, 'A')
+    check('branch: the child inherits an increased title', booted.calls.fork[0]?.increaseTitle, true)
+    check('branch: the message goes to the child', booted.calls.prompt[0]?.request?.sessionId, 'F1')
+    check('branch: the message is the draft', booted.calls.prompt[0]?.request?.content?.[0]?.text, '帮我看看这个方案')
+    check('branch: the child is shown', booted.calls.openSession[0], 'F1')
+    check('branch: the draft is cleared once sent', box.draft, '')
+    check('branch: a clean send leaves no note', booted.runtime.getSnapshot().note, '')
+  }
+
+  {
+    // A refused fork keeps everything: no child shown, no draft cleared.
+    const { booted, box } = await setup({ forkError: new Error('no branch') })
+    booted.runtime.setComposerHasDraft(true)
+    box.draft = '原草稿'
+    check('branch: a refusal still starts the attempt', booted.runtime.forkDraft(), true)
+    await settle()
+    check('branch: a refusal keeps the draft', box.draft, '原草稿')
+    check('branch: a refusal is reported', booted.runtime.getSnapshot().error.includes('no branch'), true)
+    check('branch: a refused branch shows no child', booted.calls.openSession.length, 0)
+  }
+
+  {
+    // The child refusing the message is a failure too: the draft stays.
+    const { booted, box } = await setup({ promptResult: { ok: false } })
+    booted.runtime.setComposerHasDraft(true)
+    box.draft = '还要发出去'
+    booted.runtime.forkDraft()
+    await settle()
+    check('branch: a refused message keeps the draft', box.draft, '还要发出去')
+    check('branch: a refused message keeps the source view', booted.calls.openSession.length, 0)
+  }
+
+  {
+    // Pictures ride along and leave the source draft; a file receipt cannot
+    // cross agents, so it stays behind and the note says so.
+    const { booted, box } = await setup()
+    booted.runtime.setComposerHasDraft(true)
+    box.draft = '看看图'
+    box.ids = ['img-1', 'file-2']
+    booted.runtime.forkDraft()
+    await settle()
+    const parts = booted.calls.prompt[0]?.request?.content ?? []
+    check('branch: the picture travels with the message', parts.filter((part) => part.type === 'image').length, 1)
+    check('branch: the file receipt stays behind', parts.filter((part) => part.type === 'file').length, 0)
+    check('branch: nothing picked is dropped silently', booted.runtime.getSnapshot().note.length > 0, true)
+    check('branch: the kept attachment is not released', box.removed.length, 0)
+  }
+
+  {
+    // With only pictures, every attachment is released after the send.
+    const { booted, box } = await setup()
+    booted.runtime.setComposerHasDraft(true)
+    box.draft = '两张图'
+    box.ids = ['img-1', 'img-2']
+    booted.runtime.forkDraft()
+    await settle()
+    check('branch: sent pictures leave the draft', box.removed.join('|'), 'img-1|img-2')
+    check('branch: a fully carried draft shows no note', booted.runtime.getSnapshot().note, '')
+  }
+
+  {
+    // The button acts on the draft, not on the quick inputs: an install with
+    // none to show still gets its seat.
+    const storage = storageStub()
+    storage.setItem('dsh-nudge:presets', '[]')
+    const booted = await boot({ storage })
+    booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '源会话', retainedBy: { mainView: 1 } } } })
+    const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
+    check('branch: the row survives an empty quick-input list', Boolean(entry?.Component?.()), true)
+    check(
+      'branch: the button keeps its seat without quick inputs',
+      Boolean(findByClass(entry.Component(), 'dsh-nudge-bar-fork')),
+      true,
+    )
+  }
+}
+
+// --- panel search: narrow the list, Enter takes the first match ---------
+
+{
+  const booted = await boot({})
+  booted.sessionsList.set({ ids: ['A'], byId: { A: { title: '源会话', retainedBy: { mainView: 1 } } } })
+  const entry = booted.registrations.find((item) => item.entry.name === 'conversation.input.left')
+  const presets = booted.runtime.getSnapshot().presets
+  check('panel search: nothing is filtered at rest', booted.runtime.getSnapshot().presetQuery, '')
+  check('panel search: the box rides in the panel', Boolean(findByClass(entry.Component(), 'dsh-nudge-bar-search')), true)
+  check(
+    'panel search: the whole list shows until a key lands',
+    (findAllByClass(entry.Component(), 'dsh-nudge-chip-pill') ?? []).length,
+    presets.length,
+  )
+
+  const writes = []
+  booted.runtime.attachComposer({
+    readDraft: () => '已有内容',
+    setDraft: (value) => writes.push(value),
+  })
+  const box = () => findByClass(entry.Component(),
+  'dsh-nudge-bar-search')
+
+  box().props.onChange({ target: { value: '没有这一条' } })
+  check('panel search: the query is stored', booted.runtime.getSnapshot().presetQuery, '没有这一条')
+  const empty = findByClass(entry.Component(), 'dsh-nudge-presets-empty')
+  check('panel search: a filter with no hit says so', empty?.children?.[0], '没有匹配的快捷输入')
+  check(
+    'panel search: a filter with no hit shows no chip',
+    (findAllByClass(entry.Component(), 'dsh-nudge-chip-pill') ?? []).length,
+    0,
+  )
+
+  box().props.onChange({ target: { value: presets[0].label } })
+  check(
+    'panel search: a hit narrows the list',
+    (findAllByClass(entry.Component(), 'dsh-nudge-chip-pill') ?? []).length < presets.length,
+    true,
+  )
+  check(
+    'panel search: a narrowed list hides the add chip',
+    findByClass(entry.Component(), 'dsh-nudge-chip-add'),
+    null,
+  )
+  check(
+    'panel search: a narrowed list hides the edit chip',
+    findByClass(entry.Component(), 'dsh-nudge-chip-edit'),
+    null,
+  )
+
+  box().props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  check('panel search: Enter writes the first match', writes[0], '已有内容\n' + presets[0].text)
+  check('panel search: the query steps aside once used', booted.runtime.getSnapshot().presetQuery, '')
+  check(
+    'panel search: the whole list is back',
+    (findAllByClass(entry.Component(), 'dsh-nudge-chip-pill') ?? []).length,
+    presets.length,
+  )
+  check(
+    'panel search: the add chip comes back with the list',
+    Boolean(findByClass(entry.Component(), 'dsh-nudge-chip-add')),
+    true,
+  )
+
+  box().props.onChange({ target: { value: presets[1].label } })
+  box().props.onKeyDown({ key: 'Enter', ctrlKey: true, preventDefault() {} })
+  check(
+    'panel search: Ctrl+Enter sends the first match',
+    booted.calls.prompt[0]?.request?.content?.[0]?.text,
+    '已有内容\n' + presets[1].text,
+  )
+
+  box().props.onChange({ target: { value: '简报' } })
+  booted.sandbox.document.activeElement = null
+  findByClass(entry.Component(), 'dsh-nudge-bar-all-menu')?.props?.onKeyDown?.({ key: 'Escape' })
+  check('panel search: Escape drops the query', booted.runtime.getSnapshot().presetQuery, '')
+
+  const spy = { focused: 0, selected: 0, focus() { this.focused += 1 }, select() { this.selected += 1 } }
+  booted.sandbox.document.querySelector = (selector) => (selector === '.dsh-nudge-bar-search' ? spy : null)
+  findByClass(entry.Component(), 'dsh-nudge-bar-all')?.props?.onMouseEnter?.()
+  check('panel search: hovering the list button takes the caret', spy.focused, 1)
+  check('panel search: the first hover leaves nothing to replace', spy.selected, 1)
+  // Leaving and coming back is a new search: the old query is selected, so the
+  // next keystroke replaces it instead of appending.
+  findByClass(entry.Component(), 'dsh-nudge-bar-all')?.props?.onMouseEnter?.()
+  check('panel search: a second hover selects the old query', spy.selected, 2)
+
+  booted.runtime.setNudgeEditing(true)
+  check('panel search: edit mode keeps the box out', findByClass(entry.Component(), 'dsh-nudge-bar-search'), null)
+  booted.runtime.setNudgeEditing(false)
+
+  // Picking a result drops the panel at once: the pointer is still on the row,
+  // so the hover alone would hold it open.
+  box().props.onChange({ target: { value: presets[0].label } })
+  const picked = findByClass(entry.Component(), 'dsh-nudge-chip-pill')
+  picked?.props?.onClick?.({ currentTarget: { dataset: {} } })
+  check('panel search: a pick shuts the panel', Boolean(findByClass(entry.Component(), 'dsh-nudge-bar-all-shut')), true)
+  check('panel search: a pick clears the query', booted.runtime.getSnapshot().presetQuery, '')
+  findByClass(entry.Component(), 'dsh-nudge-bar-all')?.props?.onMouseLeave?.()
+  check(
+    'panel search: leaving the row clears the shut flag',
+    Boolean(findByClass(entry.Component(), 'dsh-nudge-bar-all-shut')),
+    false,
+  )
 }
 
 console.log(failures === 0 ? '\nclient checks: all passed' : `\nclient checks: ${failures} failure(s)`)

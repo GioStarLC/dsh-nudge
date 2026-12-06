@@ -7,57 +7,65 @@
  * the prompt into the draft, the right half appends it and sends. The pill
  * never changes size, so nothing on the row moves.
  *
- * The row ends with one list button. It opens a panel listing every quick
- * input — pinned or not — and each row in it carries the same two ends: the
- * label writes the prompt into the draft, the arrow on its right appends and
- * sends. The panel opens on hover or on focus, so a click opens it too, and
- * Escape hands the focus back.
+ * The row ends with one list button. Its panel is the window's own quick-input
+ * row, lifted here: every quick input as a chip with the same two halves, the
+ * add chip, and the edit chip that turns the row into drag handles. The list
+ * is the same list, so the panel adds, edits and reorders it in place. The
+ * panel opens on hover or on focus; an open form or the edit mode keeps it
+ * open once the pointer leaves, and Escape hands the focus back.
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
 import { React, h } from './react.js'
+import { CHIP_CSS, varsRule } from './css.js'
+import { ChipRow, chipPress, useChipRow } from './view-chips.js'
+import { quickInputForm } from './view-parts.js'
 
     /** How many pinned prompts the row shows before the rest live in the panel. */
     const MAX_BAR_PROMPTS = 4
 
     /**
      * Style for the row. It rides the entry itself: the row lives in the
-     * shell's input row, outside the window's own stylesheet.
+     * shell's input row, outside the window's own stylesheet, so the panel
+     * brings the window's chip sheet with it.
      */
     const INPUT_BAR_CSS = `
 .dsh-nudge-input-bar{display:inline-flex;align-items:center;gap:8px;min-width:0}
-/* Fixed width: the side room is reserved at rest, so hovering only reveals. */
-.dsh-nudge-bar-item{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:0;max-width:14em;height:24px;padding:0 26px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px}
+/* One pill per pinned prompt: a click writes it into the box, a hold sends. */
+.dsh-nudge-bar-item{box-sizing:content-box;position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:0;max-width:14em;height:24px;padding:0 12px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;overflow:hidden;-webkit-appearance:none;appearance:none;font:inherit;cursor:pointer;transition:border-color 110ms ease}
 .dsh-nudge-bar-item:hover,.dsh-nudge-bar-item:focus-within{border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38))}
-.dsh-nudge-bar-chip{min-width:0;max-width:4.6em;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);font:inherit;font-size:12px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color 120ms ease}
+.dsh-nudge-bar-item:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+/* The panel is wider than the rows that feed it, so its names show in full
+   and only an unusually long one still ellipsizes. */
+.dsh-nudge-bar-all-menu .dsh-nudge-chip-pill .dsh-nudge-chip-label{max-width:12em}
+.dsh-nudge-bar-chip{position:relative;z-index:1;min-width:0;max-width:4.6em;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);font:inherit;font-size:12px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color 120ms ease}
 .dsh-nudge-bar-item:hover .dsh-nudge-bar-chip,.dsh-nudge-bar-item:focus-within .dsh-nudge-bar-chip{color:var(--dsw-alias-label-primary,#1a1a1a)}
-.dsh-nudge-bar-side{position:absolute;top:1px;bottom:1px;width:calc(50% - 1px);padding:0;border:0;border-radius:999px;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer;transition:background 110ms ease}
-.dsh-nudge-bar-side.l{left:1px}
-.dsh-nudge-bar-side.r{right:1px}
-.dsh-nudge-bar-side:hover{background:var(--dn-hover,rgba(127,127,127,.12))}
-.dsh-nudge-bar-side:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
-/* The two icons live in the reserved room and only fade in. */
-.dsh-nudge-bar-ico{position:absolute;top:50%;margin-top:-6px;width:12px;height:12px;color:var(--dsw-alias-label-secondary,#5a5a66);opacity:0;transform:scale(.7);pointer-events:none;transition:opacity 110ms ease,transform 150ms cubic-bezier(.16,1,.3,1)}
-.dsh-nudge-bar-ico.l{left:8px}
-.dsh-nudge-bar-ico.r{right:8px}
-.dsh-nudge-bar-item:hover .dsh-nudge-bar-ico,.dsh-nudge-bar-item:focus-within .dsh-nudge-bar-ico{opacity:1;transform:none}
 /* The all-prompts entry: one square list button at the end of the row. */
 .dsh-nudge-bar-all{position:relative;display:inline-flex}
-.dsh-nudge-bar-all-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease}
+/* The menu floats 8px above the button; this strip keeps the pointer inside
+   the hover area while it crosses that gap. */
+.dsh-nudge-bar-all::after{content:'';position:absolute;left:0;right:0;bottom:100%;height:8px;z-index:59}
+.dsh-nudge-bar-all-btn{display:inline-flex;align-items:center;justify-content:center;width:38px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease}
 .dsh-nudge-bar-all:hover .dsh-nudge-bar-all-btn,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-btn{background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
 .dsh-nudge-bar-all-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+/* The branch button: the list button's seat, apart from the quick inputs. */
+.dsh-nudge-bar-fork{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease,opacity 110ms ease}
+.dsh-nudge-bar-fork:hover:not(:disabled){background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.dsh-nudge-bar-fork:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+.dsh-nudge-bar-fork:disabled{opacity:.45;cursor:default}
+/* The panel's search box: the caret lands here as the panel opens, so a
+   couple of keys narrow the list. */
+.dsh-nudge-bar-search{box-sizing:border-box;width:100%;height:26px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12px;outline:none}
+.dsh-nudge-bar-search:focus{border-color:var(--dsw-alias-brand-primary,#5686fe)}
+/* The panel: the window's row. It opens on hover or focus, and stays open
+   while a form or the edit mode is active, so the work in it is not lost when
+   the pointer leaves. */
 .dsh-nudge-bar-all .dsh-nudge-bar-all-menu{display:none}
-.dsh-nudge-bar-all:hover .dsh-nudge-bar-all-menu,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-menu{display:flex}
-.dsh-nudge-bar-all-menu{position:absolute;right:0;bottom:calc(100% + 6px);z-index:60;flex-direction:column;min-width:184px;max-width:260px;max-height:264px;overflow:auto;padding:4px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 30px rgba(0,0,0,.16)}
-.dsh-nudge-bar-all-row{display:flex;align-items:center;height:28px;border-radius:6px}
-.dsh-nudge-bar-all-row:hover,.dsh-nudge-bar-all-row:focus-within{background:var(--dn-hover,rgba(127,127,127,.12))}
-.dsh-nudge-bar-all-pick{flex:1;min-width:0;height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;line-height:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.dsh-nudge-bar-all-pick:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
-/* The send arrow is the row's right half: it fades in with the row. */
-.dsh-nudge-bar-all-send{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-right:2px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;opacity:0;transition:opacity 110ms ease,background 110ms ease,color 110ms ease}
-.dsh-nudge-bar-all-row:hover .dsh-nudge-bar-all-send,.dsh-nudge-bar-all-row:focus-within .dsh-nudge-bar-all-send{opacity:1}
-.dsh-nudge-bar-all-send:hover{background:rgba(127,127,127,.16);color:var(--dsw-alias-label-primary,#1a1a1a)}
-.dsh-nudge-bar-all-send:focus-visible{opacity:1;outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
+.dsh-nudge-bar-all:hover .dsh-nudge-bar-all-menu,.dsh-nudge-bar-all:focus-within .dsh-nudge-bar-all-menu,.dsh-nudge-bar-all.dsh-nudge-bar-all-open .dsh-nudge-bar-all-menu{display:flex}
+/* A pick shuts the panel while the pointer still rests on the row; the next
+   hover clears the flag and reopens it. */
+.dsh-nudge-bar-all.dsh-nudge-bar-all-shut .dsh-nudge-bar-all-menu{display:none!important}
+.dsh-nudge-bar-all-menu{position:absolute;left:0;right:auto;bottom:calc(100% + 8px);z-index:60;flex-direction:column;gap:10px;width:max-content;min-width:264px;max-width:348px;max-height:min(62vh,440px);overflow:auto;padding:10px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);box-shadow:0 12px 34px rgba(0,0,0,.16);font:13px/1.55 ui-sans-serif,system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
 `
 
     /** One 12px stroke glyph. */
@@ -81,8 +89,8 @@ import { React, h } from './react.js'
 
     /** Glyph paths: the list mark and the two ends of a row. */
     const LIST_ICON = 'M2 3h8M2 6h8M2 9h8'
-    const INSERT_ICON = 'M6 2.5v7M2.5 6h7'
-    const SEND_ICON = 'M6 9.5V2.5M2.8 5.6 6 2.4l3.2 3.2'
+    /** A stem leaving a branch: the session this row cuts off. */
+    const FORK_ICON = 'M3 2.2v7.6M3 6.4h3.1a2.4 2.4 0 0 0 2.4-2.4V2.2'
 
     /**
      * The prompts on the composer's own left row. The left half of a pill
@@ -90,8 +98,9 @@ import { React, h } from './react.js'
      * and sends the draft as it stands. The row never sends on its own — that
      * needs the explicit press — and never moves the window.
      *
-     * The list button at the end opens the full list: every quick input, in
-     * settings order, each row writing on its label and sending on its arrow.
+     * The list button at the end opens the same row the window shows: every
+     * quick input as a chip, plus the add and edit chips. Editing and
+     * reordering happen in place, against the one stored list.
      * @param runtime - the window runtime.
      * @returns the slot component.
      */
@@ -104,110 +113,175 @@ import { React, h } from './react.js'
       return function NudgeInputBar() {
         const state = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot, runtime.getSnapshot)
         const presets = Array.isArray(state.presets) ? state.presets : []
-        if (presets.length === 0) return null
+        const editing = state.nudgeEditing === true
+        const t = runtime.text
+        // One drag controller over the whole list: the panel shows every
+        // prompt, so a drop can anchor on a neighbour the window never renders.
+        const panel = useChipRow(runtime, presets, editing, 'bar')
+        const addInputRef = React.useRef(null)
+        const editInputRef = React.useRef(null)
+        const useLayoutFocus = React.useLayoutEffect ?? React.useEffect
+        // The panel's add form is a writing box: opening it puts the caret in
+        // the title field, exactly like the window's form does.
+        useLayoutFocus(() => {
+          if (state.nudgeDraftOpen !== true) return
+          const node = addInputRef.current
+          if (!node || typeof node.focus !== 'function') return
+          try {
+            node.focus({ preventScroll: true })
+          } catch {
+            /* unfocusable */
+          }
+        }, [state.nudgeDraftOpen])
+        // Its editor is one too: the caret lands at the end of the stored
+        // title, so opening it never loses a keystroke.
+        useLayoutFocus(() => {
+          if (state.nudgeEditId === null) return
+          const node = editInputRef.current
+          if (!node || typeof node.focus !== 'function') return
+          try {
+            node.focus({ preventScroll: true })
+            if (typeof node.setSelectionRange === 'function') {
+              const end = typeof node.value === 'string' ? node.value.length : 0
+              node.setSelectionRange(end, end)
+            }
+          } catch {
+            /* unfocusable */
+          }
+        }, [state.nudgeEditId])
         const pinned = presets.filter((preset) => preset.pinned === true)
         const shown = pinned.slice(0, MAX_BAR_PROMPTS)
+        // The panel's search: label and body, case-insensitive. An empty query
+        // keeps the whole list, so the panel looks as it always did.
+        const query = typeof state.presetQuery === 'string' ? state.presetQuery : ''
+        const needle = query.trim().toLowerCase()
+        const searchShown =
+          needle === ''
+            ? presets
+            : presets.filter((preset) =>
+                `${preset.label ?? ''}\n${preset.text ?? ''}`.toLowerCase().includes(needle),
+              )
         // Keeping the press from moving focus keeps the caret and the native
         // selection in the composer while the click lands.
         const keepFocus = (event) => {
           if (event && typeof event.preventDefault === 'function') event.preventDefault()
         }
-        // Both ends are buttons laid over the pill; the icons inside them are
-        // only decoration, so the click always lands on a half.
-        const side = (preset, className, label, d, onClick) =>
+        // Hovering the list button hands the caret to the search box: the panel
+        // is for finding one entry, so the keys are already in place. A form
+        // that is open keeps the caret it asked for.
+        const focusSearch = () => {
+          if (typeof document === 'undefined') return
+          if (state.nudgeDraftOpen === true || state.nudgeEditId !== null) return
+          const node = /** @type {HTMLInputElement | null} */ (document.querySelector('.dsh-nudge-bar-search'))
+          if (!node || typeof node.focus !== 'function') return
+          try {
+            node.focus({ preventScroll: true })
+            // A second hover means a new search: the old query stays selected,
+            // so the first keystroke replaces it.
+            if (typeof node.select === 'function') node.select()
+          } catch {
+            /* unfocusable */
+          }
+        }
+        // A pick shuts the panel at once: the pointer is still on the row, so
+        // the hover alone would hold it open. The next hover reopens it.
+        const shut = state.presetPanelShut === true
+        const openPanel = () => {
+          runtime.setPresetPanelShut(false)
+          focusSearch()
+        }
+        const closePanel = () => runtime.setPresetPanelShut(false)
+        /** Take one result, then drop the panel and the query behind it. */
+        const pickAndClose = (action) => (id) => {
+          action(id)
+          runtime.setPresetQuery('')
+          runtime.setPresetPanelShut(true)
+          if (typeof document === 'undefined') return
+          const node = /** @type {HTMLElement | null} */ (document.activeElement)
+          if (node && typeof node.blur === 'function') node.blur()
+        }
+        // The branch button acts on the draft, not on the quick inputs, so it
+        // keeps its seat even when the window has none to show.
+        const forkDisabled = state.composerHasDraft !== true
+        const fork = h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsh-nudge-bar-fork',
+            'aria-label': runtime.text('forkDraft'),
+            title: forkDisabled ? runtime.text('forkDraftDisabled') : runtime.text('forkDraftHint'),
+            disabled: forkDisabled,
+            onMouseDown: keepFocus,
+            onClick: () => runtime.forkDraft(),
+          },
+          glyph('dsh-nudge-bar-fork-ico', FORK_ICON),
+        )
+        if (presets.length === 0) {
+          return h(
+            'div',
+            { className: 'dsh-nudge-input-bar' },
+            h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
+            fork,
+          )
+        }
+        // One pill per prompt: a click writes it into the draft, a hold sends.
+        // The row used to split every pill into two hit areas, and the wrong
+        // side sent work the user meant only to stage.
+        const chip = (preset) =>
           h(
             'button',
             {
+              key: preset.id,
               type: 'button',
-              className: `dsh-nudge-bar-side ${className}`,
-              'aria-label': `${label}：${preset.label}`,
-              onMouseDown: keepFocus,
-              onClick,
+              className: 'dsh-nudge-bar-item',
+              title: `${preset.label}\n${preset.text}\n${runtime.text('chipPressHint')}`,
+              ...chipPress(preset, {
+                onWrite: (id) => runtime.chipInsert(id),
+                onSend: (id) => runtime.chipSend(id),
+              }),
             },
-            glyph(`dsh-nudge-bar-ico ${className.startsWith('l') ? 'l' : 'r'}`, d),
+            h('span', { key: 'fill', className: 'dsh-nudge-chip-fill', 'aria-hidden': 'true' }),
+            h('span', { key: 'label', className: 'dsh-nudge-bar-chip' }, preset.label),
           )
-        const chip = (preset) =>
-          h(
-            'span',
-            { key: preset.id, className: 'dsh-nudge-bar-item', title: `${preset.label}\n${preset.text}` },
-            h('span', { className: 'dsh-nudge-bar-chip' }, preset.label),
-            side(preset, 'l dsh-nudge-bar-insert', runtime.text('insert'), INSERT_ICON, () =>
-              runtime.insertPreset(preset.id),
-            ),
-            side(preset, 'r dsh-nudge-bar-send', runtime.text('sendPrompt'), SEND_ICON, () =>
-              runtime.sendDraft(preset.id),
-            ),
-          )
-        // Selecting a row drops the focus the panel opened on, so the panel
-        // closes once the pointer leaves the row.
-        const pick = (preset, event) => {
-          event?.currentTarget?.blur?.()
-          runtime.insertPreset(preset.id)
+        // Escape hands the focus back, so the panel closes with it; a form's
+        // own Escape cancels the form first and never reaches this.
+        const leave = (event) => {
+          if (event?.key !== 'Escape') return
+          runtime.setPresetQuery('')
+          if (typeof document === 'undefined') return
+          const node = /** @type {HTMLElement | null} */ (document.activeElement)
+          if (node !== null && typeof node.blur === 'function') node.blur()
         }
-        const fire = (preset, event) => {
-          event?.currentTarget?.blur?.()
-          runtime.sendDraft(preset.id)
+        // Enter takes the first match; with Ctrl (or a Mac's ⌘) it also sends
+        // it. The query is dropped once it has done its work.
+        const takeMatch = (event) => {
+          if (event?.key !== 'Enter' || event.isComposing === true) return
+          const first = searchShown[0]
+          if (first === undefined) return
+          event.preventDefault()
+          if (event.ctrlKey === true || event.metaKey === true) runtime.chipSend(first.id)
+          else runtime.chipInsert(first.id)
+          runtime.setPresetQuery('')
         }
-        // Arrow keys walk the panel; Enter and Space are the buttons' own.
-        /** @returns {any} */
-        const focusedNode = () => (typeof document !== 'undefined' ? document.activeElement : null)
-        const walk = (event) => {
-          const key = event?.key
-          if (key === 'Escape') {
-            focusedNode()?.blur?.()
-            return
-          }
-          if (key !== 'ArrowDown' && key !== 'ArrowUp') return
-          event.preventDefault?.()
-          const menu = event.currentTarget
-          /** @type {any[]} */
-          const picks =
-            menu && typeof menu.querySelectorAll === 'function'
-              ? Array.from(menu.querySelectorAll('.dsh-nudge-bar-all-pick'))
-              : []
-          if (picks.length === 0) return
-          const current = picks.indexOf(focusedNode())
-          const step = key === 'ArrowDown' ? 1 : -1
-          const next = current < 0 ? (step > 0 ? 0 : picks.length - 1) : (current + step + picks.length) % picks.length
-          picks[next]?.focus?.()
-        }
-        const row = (preset) =>
-          h(
-            'div',
-            { key: preset.id, className: 'dsh-nudge-bar-all-row', role: 'none' },
-            h(
-              'button',
-              {
-                type: 'button',
-                role: 'menuitem',
-                className: 'dsh-nudge-bar-all-pick',
-                title: preset.text,
-                'aria-label': `${runtime.text('insert')}：${preset.label}`,
-                onClick: (event) => pick(preset, event),
-              },
-              preset.label,
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                role: 'menuitem',
-                className: 'dsh-nudge-bar-all-send',
-                title: runtime.text('sendPrompt'),
-                'aria-label': `${runtime.text('sendPrompt')}：${preset.label}`,
-                onClick: (event) => fire(preset, event),
-              },
-              glyph('dsh-nudge-bar-all-send-ico', SEND_ICON),
-            ),
-          )
+        const editingPreset =
+          state.nudgeEditId === null ? null : presets.find((preset) => preset.id === state.nudgeEditId) ?? null
+        // A form or the edit mode outlives the pointer: without this the panel
+        // would close under the hands that opened the form in it.
+        const held =
+          editing || (state.nudgeFormFrom === 'bar' && (state.nudgeDraftOpen === true || state.nudgeEditId !== null))
         return h(
           'div',
           { className: 'dsh-nudge-input-bar' },
-          h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS),
+          h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
           ...shown.map(chip),
           h(
             'span',
-            { key: 'all', className: 'dsh-nudge-bar-all' },
+            {
+              key: 'all',
+              className: `dsh-nudge-bar-all${held ? ' dsh-nudge-bar-all-open' : ''}${shut ? ' dsh-nudge-bar-all-shut' : ''}`,
+              onMouseEnter: openPanel,
+              onMouseLeave: closePanel,
+            },
             h(
               'button',
               {
@@ -222,10 +296,84 @@ import { React, h } from './react.js'
             ),
             h(
               'div',
-              { className: 'dsh-nudge-bar-all-menu', role: 'menu', 'aria-label': runtime.text('allPrompts'), onKeyDown: walk },
-              ...presets.map(row),
+              {
+                className: 'dsh-nudge-bar-all-menu',
+                role: 'group',
+                'aria-label': runtime.text('allPrompts'),
+                onKeyDown: leave,
+              },
+              // The caret lands here as the panel opens: a few keys narrow the
+              // list, and Enter takes the first match. Edit mode has its own
+              // hands on the list, so the box steps out of the way.
+              editing
+                ? null
+                : h('input', {
+                    key: 'search',
+                    type: 'text',
+                    className: 'dsh-nudge-bar-search',
+                    value: query,
+                    placeholder: t('presetSearchPlaceholder'),
+                    'aria-label': t('presetSearchPlaceholder'),
+                    onChange: (event) => runtime.setPresetQuery(event.target.value),
+                    onKeyDown: takeMatch,
+                  }),
+              ChipRow({
+                t,
+                presets: searchShown,
+                activeId: state.presetId,
+                editing,
+                editingId: state.nudgeEditId,
+                caretStyle: panel.caretStyle,
+                draftOpen: state.nudgeDraftOpen === true,
+                allCount: presets.length,
+                emptyNote: needle === '' ? undefined : t('presetSearchEmpty'),
+                hideActions: needle !== '',
+                rowRef: panel.rowRef,
+                onWrite: pickAndClose((id) => runtime.chipInsert(id)),
+                onSend: pickAndClose((id) => runtime.chipSend(id)),
+                onEdit: (id) => runtime.startNudgeEdit(id, 'bar'),
+                onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
+                onBeginDrag: (event, preset) => panel.begin(event, preset),
+                onMoveDrag: panel.move,
+                onEndDrag: (event, openEditor) => panel.end(event, openEditor),
+                onAdd: () => runtime.startNudgeDraft('bar'),
+                onToggleEdit: () => runtime.setNudgeEditing(!editing),
+              }),
+              state.nudgeFormFrom === 'bar' && editingPreset !== null
+                ? quickInputForm({
+                    key: 'quick-edit',
+                    t,
+                    className: 'dsh-nudge-quick-edit',
+                    head: t('editPresetHead'),
+                    inputRef: editInputRef,
+                    label: state.nudgeEditLabel,
+                    text: state.nudgeEditText,
+                    error: state.nudgeEditError,
+                    onLabel: (value) => runtime.setNudgeEditLabel(value),
+                    onText: (value) => runtime.setNudgeEditText(value),
+                    onSubmit: () => runtime.saveNudgeEdit(),
+                    onCancel: () => runtime.cancelNudgeEdit(),
+                  })
+                : null,
+              state.nudgeFormFrom === 'bar' && state.nudgeDraftOpen === true
+                ? quickInputForm({
+                    key: 'quick-add',
+                    t,
+                    className: 'dsh-nudge-quick-add',
+                    head: t('addPreset'),
+                    inputRef: addInputRef,
+                    label: state.nudgeDraftLabel,
+                    text: state.nudgeDraftText,
+                    error: state.nudgeDraftError,
+                    onLabel: (value) => runtime.setNudgeDraftLabel(value),
+                    onText: (value) => runtime.setNudgeDraftText(value),
+                    onSubmit: () => runtime.saveNudgeDraft(),
+                    onCancel: () => runtime.cancelNudgeDraft(),
+                  })
+                : null,
             ),
           ),
+          fork,
         )
       }
     }

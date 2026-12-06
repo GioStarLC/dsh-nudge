@@ -198,8 +198,8 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
         return true
       }
 
-      /** Open the in-window "new prompt" form (title + body). */
-      function startNudgeDraft() {
+      /** Open the "new prompt" form (title + body) on the surface that called. */
+      function startNudgeDraft(from) {
         setState({
           nudgeExpanded: true,
           nudgeDraftOpen: true,
@@ -207,6 +207,7 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
           nudgeDraftText: '',
           nudgeDraftError: '',
           ...IDLE_NUDGE_EDIT,
+          nudgeFormFrom: from === 'bar' ? 'bar' : 'window',
         })
         return true
       }
@@ -216,6 +217,16 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
         if (getState().nudgeDraftOpen !== true) return false
         setState({ nudgeDraftOpen: false, nudgeDraftLabel: '', nudgeDraftText: '', nudgeDraftError: '' })
         return true
+      }
+
+      /** Narrow the open panel's list; the query never touches the stored presets. */
+      function setPresetQuery(value) {
+        setState({ presetQuery: typeof value === 'string' ? value : '' })
+      }
+
+      /** Shut the panel after a pick; the next hover opens it again. */
+      function setPresetPanelShut(value) {
+        setState({ presetPanelShut: value === true })
       }
 
       /** Write the draft title without saving it. */
@@ -255,12 +266,15 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
           nudgeDraftLabel: '',
           nudgeDraftText: '',
           nudgeDraftError: '',
+          // Editing handles the whole list; a leftover filter would hide the
+          // entries the hands are about to move.
+          presetQuery: '',
         })
         return true
       }
 
-      /** Open one quick input in the window's own editor, pre-filled. */
-      function startNudgeEdit(id) {
+      /** Open one quick input in the calling surface's editor, pre-filled. */
+      function startNudgeEdit(id, from) {
         const preset = presetOf(getState().presets, id)
         if (preset === undefined || preset.enabled === false) return false
         setState({
@@ -271,6 +285,7 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
           nudgeDraftLabel: '',
           nudgeDraftText: '',
           nudgeDraftError: '',
+          nudgeFormFrom: from === 'bar' ? 'bar' : 'window',
           nudgeEditId: preset.id,
           nudgeEditLabel: preset.label,
           nudgeEditText: preset.text,
@@ -404,6 +419,8 @@ import { builtinPresets, mintPresetId, normalizePresetList, presetOf } from './p
         cancelNudgeDraft,
         setNudgeDraftLabel,
         setNudgeDraftText,
+        setPresetQuery,
+        setPresetPanelShut,
         saveNudgeDraft,
         setNudgeEditing,
         startNudgeEdit,

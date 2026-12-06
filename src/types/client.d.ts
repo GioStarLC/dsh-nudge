@@ -28,6 +28,22 @@ interface DshSessionListSnapshot {
 interface DshSessionsService {
   list?: { getSnapshot?: () => DshSessionListSnapshot | undefined }
   binding?: (sessionId: string) => { eventSource?: unknown } | undefined
+  /**
+   * Cut a child session from the latest completed turn (or `atSeq`) and
+   * resolve its id. `increaseTitle` also renames the child after the source.
+   */
+  fork?: (options: {
+    sessionId: string
+    atSeq?: number
+    allowMigration?: boolean
+    increaseTitle?: boolean
+    onCreated?: (childSessionId: string) => void
+  }) => Promise<string>
+}
+
+/** The workspace shell: which conversation the main view shows. */
+interface DshUiWorkspaceService {
+  openSession?: (sessionId: string) => void
 }
 
 /** The Client locale service: dictionaries in, active language out. */
@@ -82,6 +98,7 @@ interface DshContextServices {
   remote?: { session?: DshRemoteSession }
   conversation?: DshConversationService
   shortcuts?: DshShortcutService
+  uiWorkspace?: DshUiWorkspaceService
 }
 
 /** The slot registry: an entry and the component mounted at it. */
@@ -224,6 +241,8 @@ interface NudgeRuntimeState extends NudgeSettingsState {
   target?: NudgeTarget
   pendingQuestion: boolean
   composerFocused: boolean
+  /** True while the served composer holds text or attachments (the branch gate). */
+  composerHasDraft: boolean
   tipIndex: number
   tipEditingIndex: number | null
   annotationDraft: NudgeAnnotationDraft | null
@@ -237,8 +256,13 @@ interface NudgeRuntimeState extends NudgeSettingsState {
   nudgeDraftLabel: string
   nudgeDraftText: string
   nudgeDraftError: string
+  /** The panel's search text; empty shows the whole list. */
+  presetQuery: string
+  /** Set once a pick shuts the panel; the next hover clears it. */
+  presetPanelShut: boolean
   nudgeEditing: boolean
   nudgeEditId: string | null
+  nudgeFormFrom: 'window' | 'bar'
   nudgeEditLabel: string
   nudgeEditText: string
   nudgeEditError: string

@@ -154,7 +154,7 @@ export function storageStub() {
  * @returns the sandbox handles used by the checks and the preview renderer.
  */
 export async function boot(options = {}) {
-  const calls = { prompt: [], released: [] }
+  const calls = { prompt: [], released: [], fork: [], openSession: [] }
   const injects = []
   const registrations = []
   const effects = []
@@ -171,6 +171,13 @@ export async function boot(options = {}) {
     sessions: {
       list: sessionsList,
       binding: (id) => (binds[id] ? { eventSource: binds[id] } : undefined),
+      // The shell's branch path: the child id defaults to F1 and a check can
+      // force a refusal with `forkError`.
+      fork: (request) => {
+        calls.fork.push(request)
+        if (options.forkError) return Promise.reject(options.forkError)
+        return Promise.resolve(options.forkId ?? 'F1')
+      },
     },
     uiSession: { sessionStatus: statusMap },
     'remote.session': remoteSession,
@@ -181,16 +188,25 @@ export async function boot(options = {}) {
       serializeDraftAttachments: async (ids) => {
         if (options.attachmentsFail === true) throw new Error('attachment unavailable')
         return {
-          attachments: ids.map((id) => ({
-            type: 'image',
-            mediaType: 'image/png',
-            data: `data:${id}`,
-            name: `${id}.png`,
-          })),
+          attachments: ids.map((id) =>
+            id.startsWith('file-')
+              ? { type: 'file', receiptId: `receipt-${id}` }
+              : {
+                  type: 'image',
+                  mediaType: 'image/png',
+                  data: `data:${id}`,
+                  name: `${id}.png`,
+                },
+          ),
         }
       },
       releaseDraftAttachment: (id) => {
         calls.released.push(id)
+      },
+    },
+    uiWorkspace: {
+      openSession: (id) => {
+        calls.openSession.push(id)
       },
     },
     locale: undefined,

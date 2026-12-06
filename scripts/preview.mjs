@@ -139,6 +139,15 @@ const SCENES = {
   },
   // The window's own edit mode: the row is draggable and one entry is open in
   // the in-place form, so the capture shows both halves of the feature.
+  // The same row at rest, for a side-by-side against quick-edit.
+  'quick-row': {
+    bg: '#f3f4f6',
+    drive: async (b) => {
+      b.sessionsList.set({ ids: ['A'], byId: { A: { title: '示例会话', retainedBy: { mainView: 1 } } } })
+      await tick()
+      return { view: 'shell.overlay', width: 520, height: 420 }
+    },
+  },
   'quick-edit': {
     bg: '#f3f4f6',
     storage: statsPreviewStorage,
@@ -165,6 +174,72 @@ const SCENES = {
   // shell's input row.
   'input-bar': {
     bg: '#f3f4f6',
+    drive: async (b) => {
+      for (const id of ['brief', 'fast', 'four-line']) b.runtime.setPresetPinned(id, true)
+      await tick()
+      return { view: 'conversation.input.left', width: 420, height: 96 }
+    },
+  },
+  // The list panel held open by an open form: the panel is the window's own
+  // quick-input row, so the capture shows chips, the add chip and the form.
+  'input-bar-panel': {
+    bg: '#f3f4f6',
+    // The panel opens upward: leave room above the row in the capture.
+    padTop: 420,
+    drive: async (b) => {
+      for (const id of ['brief', 'fast', 'four-line']) b.runtime.setPresetPinned(id, true)
+      // One long name, unpinned: only the panel shows it, so the capture shows
+      // how much of a name the list can carry.
+      b.runtime.addPreset('整理成四行汇报当前状态', '按四行汇报：Goal / Done / Next / Needs you。')
+      b.runtime.startNudgeDraft('bar')
+      await tick()
+      return { view: 'conversation.input.left', width: 640, height: 560 }
+    },
+  },
+  // The same panel in edit mode: every chip becomes a drag handle.
+  'input-bar-edit': {
+    bg: '#f3f4f6',
+    padTop: 260,
+    drive: async (b) => {
+      for (const id of ['brief', 'fast', 'four-line']) b.runtime.setPresetPinned(id, true)
+      b.runtime.setNudgeEditing(true)
+      await tick()
+      return { view: 'conversation.input.left', width: 640, height: 380 }
+    },
+  },
+  // The same row with a draft waiting: the branch button beside the list
+  // entry lights up, since the draft is what it carries.
+  'input-bar-fork': {
+    bg: '#f3f4f6',
+    drive: async (b) => {
+      for (const id of ['brief', 'fast', 'four-line']) b.runtime.setPresetPinned(id, true)
+      b.runtime.setComposerHasDraft(true)
+      await tick()
+      return { view: 'conversation.input.left', width: 420, height: 96 }
+    },
+  },
+  // The panel narrowed by a query: the box that did the narrowing sits above
+  // the row, and only the matching quick input stays in it.
+  'input-bar-search': {
+    bg: '#f3f4f6',
+    padTop: 420,
+    drive: async (b) => {
+      for (const id of ['brief', 'fast', 'four-line']) b.runtime.setPresetPinned(id, true)
+      // The capture cannot hover, so the open form holds the panel visible.
+      b.runtime.startNudgeDraft('bar')
+      const first = b.runtime.getSnapshot().presets[0]
+      b.runtime.setPresetQuery(first.label)
+      await tick()
+      return { view: 'conversation.input.left', width: 640, height: 560 }
+    },
+  },
+  // Mid-press: the pill is part-filled from the left, the way a held press
+  // looks a moment before it sends. The charge is an animation, so the still
+  // writes the fill width into the markup itself.
+  'input-bar-charge': {
+    bg: '#f3f4f6',
+    html: (inner) =>
+      inner.replace('class="dsh-nudge-chip-fill"', 'class="dsh-nudge-chip-fill" style="width:62%"'),
     drive: async (b) => {
       for (const id of ['brief', 'fast', 'four-line']) b.runtime.setPresetPinned(id, true)
       await tick()
@@ -267,7 +342,7 @@ function findView(booted, viewName) {
 }
 
 /** Wrap a serialized component tree in a standalone page. */
-function pageHtml(inner, { width, height, background, dark }) {
+function pageHtml(inner, { width, height, background, dark, padTop = 24 }) {
   const themeVars = dark
     ? '--dsw-alias-bg-layer-1:#1b1c20;--dsw-alias-label-primary:#f2f3f5;--dsw-alias-label-secondary:#a9abb3;--dsw-alias-border-l1:rgba(255,255,255,.14);--dsw-alias-state-idle-primary:#8b8e98;'
     : '--dsw-alias-bg-layer-1:#ffffff;--dsw-alias-label-primary:#1a1a1e;--dsw-alias-label-secondary:#5b5d66;--dsw-alias-border-l1:rgba(24,24,28,.14);--dsw-alias-state-idle-primary:#8e9099;'
@@ -275,7 +350,7 @@ function pageHtml(inner, { width, height, background, dark }) {
   return `<!doctype html><html lang="zh-CN" data-dn-preview><head><meta charset="utf-8">
 <style>
   html,body{margin:0}
-  body{width:${width}px;height:${height}px;background:${bg};padding:24px;box-sizing:border-box;
+  body{width:${width}px;height:${height}px;background:${bg};padding:${padTop}px 24px;box-sizing:border-box;
        font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;--dn-preview:1;${themeVars}}
   /* keep fixed-position plugin chrome visually centered inside the capture box */
   #dn-stage{position:relative;width:100%;height:100%}
@@ -332,7 +407,10 @@ async function renderScene(name, { dark }) {
   const Component = findView(booted, view)
   const tree = Component()
   const inner = renderToHtml(tree) || '<p style="color:#999">（此场景无可见内容）</p>'
-  const html = pageHtml(inner, { width, height, background: scene.bg, dark })
+  // A scene may adjust the markup right before the capture: pressed states and
+  // other CSS-driven looks cannot be reached by rendering alone.
+  const shown = typeof scene.html === 'function' ? scene.html(inner) : inner
+  const html = pageHtml(shown, { width, height, background: scene.bg, dark, padTop: scene.padTop })
 
   const suffix = dark ? '-dark' : ''
   const htmlPath = join(OUT_DIR, `${name}${suffix}.html`)

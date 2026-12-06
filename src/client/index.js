@@ -13,6 +13,7 @@
  *  - `ctx.uiSession.sessionStatus` — running / pending-interaction facts for the wait state.
  *  - `ctx.remote.session.prompt` — the composer's own delivery path (mode: queue = followup, steer).
  *  - `conversation.input.left`   — the composer's left row: the pinned prompts ride it.
+ *  - `ctx.sessions.fork` + `ctx.uiWorkspace.openSession` — the row's branch button.
  *
  * Nothing is written to the page outside this component's own root, and the
  * bundle keeps no DOM of its own: unmounting the slot removes the window.
@@ -28,7 +29,7 @@ import { makeSettingsView } from './settings-view.js'
 import { makeView } from './view.js'
 
     const name = ENTRY
-    const inject = ['slots', 'sessions', 'uiSession', 'remote', 'locale', 'shortcuts']
+    const inject = ['slots', 'sessions', 'uiSession', 'remote', 'locale', 'shortcuts', 'uiWorkspace']
 
     /**
      * Mount the Client half.

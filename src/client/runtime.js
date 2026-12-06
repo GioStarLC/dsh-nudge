@@ -20,6 +20,7 @@ import { createAnnotations } from './annotations.js'
 import { createCardPlacement } from './card-placement.js'
 import { createComposerInsertion } from './composer-insert.js'
 import { createDelivery } from './delivery.js'
+import { createForkActions } from './fork-actions.js'
 import { createHighlights } from './highlights.js'
 import { createHostSync } from './host-sync.js'
 import { createPopup } from './popup.js'
@@ -86,6 +87,8 @@ import { readJson } from './storage.js'
         pendingQuestion: false,
         /** True while the conversation composer is mounted and holds the caret. */
         composerFocused: false,
+        /** Empty/non-empty draft edge, published for the branch button's gate. */
+        composerHasDraft: false,
         /** Which idle line is showing; not persisted, so the launch restarts at the first. */
         tipIndex: 0,
         /** The idle line opened in its editor, or null. */
@@ -105,6 +108,10 @@ import { readJson } from './storage.js'
         nudgeDraftLabel: '',
         nudgeDraftText: '',
         nudgeDraftError: '',
+        /** The panel's search text; cleared as soon as it is used. */
+        presetQuery: '',
+        /** Whether a pick has shut the panel until the next hover. */
+        presetPanelShut: false,
         ...IDLE_NUDGE_EDIT,
         /** Whether the window shows the settings form in place of its body. */
         settingsOpen: false,
@@ -225,6 +232,30 @@ import { readJson } from './storage.js'
         insertPreset,
         sendDraft,
       } = insertion
+
+      // --- branching ------------------------------------------------------
+
+      /**
+       * The row's branch button: cut a child session at the latest completed
+       * turn, show it, and hand the draft over there. A failure at any step
+       * keeps the draft in the source composer.
+       */
+      const { forkDraft } = createForkActions({
+        ctx,
+        getState: () => state,
+        setState,
+        text,
+        composerHandle,
+        serializeAttachments,
+      })
+
+      /**
+       * Publish draft presence for the branch button. The bridge only reports
+       * the empty/non-empty edge, so typing never re-renders the row.
+       */
+      function setComposerHasDraft(value) {
+        setState({ composerHasDraft: value === true })
+      }
 
       // --- annotations ----------------------------------------------------
 
@@ -485,6 +516,8 @@ import { readJson } from './storage.js'
         setNudgeDraftLabel,
         setNudgeDraftText,
         saveNudgeDraft,
+        setPresetQuery,
+        setPresetPanelShut,
         setNudgeEditing,
         startNudgeEdit,
         cancelNudgeEdit,
@@ -668,6 +701,10 @@ import { readJson } from './storage.js'
         insertPreset,
         /** The bar's arrow: send the draft now, appending the prompt when missing. */
         sendDraft,
+        /** The branch button: cut a child session and send the draft there. */
+        forkDraft,
+        /** Publish whether the draft holds content (the branch button's gate). */
+        setComposerHasDraft,
         setDelivery,
         effectiveDelivery,
         setTurbo,
@@ -694,6 +731,8 @@ import { readJson } from './storage.js'
         cancelNudgeDraft,
         setNudgeDraftLabel,
         setNudgeDraftText,
+        setPresetQuery,
+        setPresetPanelShut,
         saveNudgeDraft,
         /** In-window 编辑 mode: reorder by drag, change one prompt in place. */
         setNudgeEditing,

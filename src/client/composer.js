@@ -64,6 +64,16 @@ import { React } from './react.js'
                 : undefined,
           }
         }
+        // The branch button beside the row needs one fact about the draft,
+        // and only its empty/non-empty edge: publish that, never the text, so
+        // typing never re-renders the row.
+        const draftHeld =
+          (typeof latest.current?.draft === 'string' ? latest.current.draft.trim() : '') !== '' ||
+          (Array.isArray(latest.current?.attachmentIds) && latest.current.attachmentIds.length > 0)
+        React.useEffect(() => {
+          runtime.setComposerHasDraft(draftHeld)
+        }, [draftHeld])
+        React.useEffect(() => () => runtime.setComposerHasDraft(false), [])
         // Render only stores the handle (no store update, so React never sees
         // a cross-component update during render); the effect activates it and
         // refreshes the focus flag, and releases it on unmount.

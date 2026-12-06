@@ -5,13 +5,13 @@
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
-import { CHIP_DRAG_SLOP, CHIP_SETTLE_MS, CHIP_SHIFT_MS, DRAG_ROOT_SELECTOR, TIP_ROTATE_MS } from './constants.js'
+import { DRAG_ROOT_SELECTOR, TIP_ROTATE_MS } from './constants.js'
 import { viewCss } from './css.js'
 import { chipSlotAt, clampPoint } from './geometry.js'
 import { React, h } from './react.js'
 import { AnnotationTray, CaptureCard, EditCard, keepFocus, quickInputForm } from './view-parts.js'
 import { makeSettingsView } from './settings-view.js'
-import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShiftOf, chipTargetAt, paintChipUnderPointer, settleChipNode } from './view-chips.js'
+import { ChipRow, useChipRow } from './view-chips.js'
 
     /**
      * Build the React view over one runtime.
@@ -63,16 +63,6 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
         const noteListRef = React.useRef(null)
         const quickAddInputRef = React.useRef(null)
         const quickEditInputRef = React.useRef(null)
-        /** The chip row: its children hold the layout a reorder is measured from. */
-        const chipRowRef = React.useRef(null)
-        /** One chip drag in flight; a ref, because a drag must not re-render. */
-        const chipDragRef = React.useRef(null)
-        /** Chip boxes captured before a reorder, replayed by the FLIP pass below. */
-        const chipFlipRef = React.useRef(null)
-        /** Where the dropped chip was painted, so the drop can animate from there. */
-        const chipSettleRef = React.useRef(null)
-        /** Insertion slot the drag currently points at, or null; the caret renders it. */
-        const [chipDropIndex, setChipDropIndex] = React.useState(null)
         // The selection card is a writing box: opening it puts the caret straight
         // into the note field so the user can type without clicking first.
         //
@@ -157,59 +147,7 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
             /* unfocusable */
           }
         }, [state.nudgeEditId])
-        /** Order of the prompt list; a change is what a drag's FLIP pass reacts to. */
-        const chipOrderKey = state.presets.map((preset) => preset.id).join('|')
-        // The row is frozen for the whole drag: nothing reorders until the drop, so
-        // a long chip can no longer change the wrapping under the pointer and flip
-        // the target slot back and forth. What is left is the drop itself — the
-        // row takes its new order in one commit, and this pass animates it: the
-        // displaced chips from the boxes they had, the dropped chip from wherever
-        // the pointer left it.
-        useLayoutFocus(() => {
-          const before = chipFlipRef.current
-          chipFlipRef.current = null
-          const settle = chipSettleRef.current
-          chipSettleRef.current = null
-          const dropped = settle === null ? null : settle.node
-          if (before !== null && chipMotionOn()) {
-            for (const box of chipRowLayout()) {
-              if (box.node === dropped) continue
-              const prev = before.get(box.id)
-              if (prev === undefined) continue
-              const dx = chipShiftOf(prev, box, 'left')
-              const dy = chipShiftOf(prev, box, 'top')
-              if (dx === 0 && dy === 0) continue
-              if (typeof box.node?.animate !== 'function') continue
-              try {
-                box.node.animate(
-                  [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
-                  { duration: CHIP_SHIFT_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
-                )
-              } catch {
-                /* the motion is decoration */
-              }
-            }
-          }
-          if (settle !== null && chipMotionOn() && typeof settle.node?.animate === 'function') {
-            const box = chipRowLayout().find((item) => item.node === settle.node)
-            if (box !== undefined) {
-              const dx = Math.round(settle.left - box.left)
-              const dy = Math.round(settle.top - box.top)
-              if (dx !== 0 || dy !== 0) {
-                try {
-                  settle.node.animate(
-                    [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
-                    { duration: CHIP_SETTLE_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
-                  )
-                } catch {
-                  /* the motion is decoration */
-                }
-              }
-            }
-          }
-          const dragging = chipDragRef.current
-          if (dragging !== null && dragging.moved === true) paintChipUnderPointer(dragging, chipRowRef.current)
-        }, [chipOrderKey])
+
         // The status row is never empty: a change message wins while its timer
         // runs, otherwise the idle lines take turns.
         React.useEffect(() => {
@@ -294,8 +232,8 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
         const livePresets = state.presets.filter((preset) => preset.enabled !== false)
         /** The window's own edit mode: drag to reorder, click one to change it. */
         const editing = state.nudgeEditing === true
-        /** The caret the row shows while a chip is being dragged, or null. */
-        const chipCaretStyle = editing && chipDropIndex !== null ? chipCaretAt(chipDragRef.current, chipDropIndex, chipRowRef.current) : null
+        /** The row's drag controller and caret, shared with the composer panel. */
+        const chipRow = useChipRow(runtime, livePresets, editing)
         /** The entry the in-window editor is about, or null once it is disabled. */
         const editingPreset =
           state.nudgeEditId === null
@@ -321,127 +259,6 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
               : t('ask')
         const askTitle = insertMode ? t('insertHint') : t('askHint')
 
-        /** The row's boxes; the drag is judged against the copy frozen at its start. */
-        function chipRowLayout() {
-          return chipRowBoxes(chipRowRef.current)
-        }
-
-        /**
-         * Which slot the pointer is pointing at, counted against the boxes frozen
-         * at the start of the drag: the row does not move while dragging, so the
-         * same pointer position always yields the same slot — that is what stops
-         * a wide chip from flipping its neighbours back and forth. The index is
-         * an insertion point among the *other* chips, which is the same thing the
-         * drop needs.
-         */
-        function updateChipTarget(drag) {
-          if ((drag.boxes ?? []).length < 2) return
-          const index = chipTargetAt(drag)
-          if (drag.target === index) return
-          drag.target = index
-          setChipDropIndex(index)
-        }
-
-        /** Begin a press on a chip in edit mode; it becomes a drag past a few px. */
-        function beginChipDrag(event, preset) {
-          if (state.nudgeEditing !== true) return
-          const drag = chipDragFrom(event, preset.id)
-          if (drag !== null) chipDragRef.current = drag
-        }
-
-        /** Follow the pointer once a press has travelled far enough to be a drag. */
-        function moveChipDrag(event) {
-          const drag = chipDragRef.current
-          if (drag === null) return
-          if (typeof event?.clientX !== 'number' || typeof event?.clientY !== 'number') return
-          drag.lastX = event.clientX
-          drag.lastY = event.clientY
-          if (drag.moved !== true) {
-            if (Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY) < CHIP_DRAG_SLOP) return
-            drag.moved = true
-            drag.boxes = chipRowLayout()
-            try {
-              drag.node?.classList?.add('dragging')
-            } catch {
-              /* the lift is decoration */
-            }
-          }
-          paintChipUnderPointer(drag, chipRowRef.current)
-          if (drag.boxes !== null) updateChipTarget(drag)
-        }
-
-        /**
-         * End a press in edit mode. A press that never moved is a click: it opens
-         * that entry's editor. One that moved is a drop: the list is committed to
-         * the slot the caret was showing, and the row animates into it.
-         */
-        function endChipDrag(event, openEditor) {
-          const drag = chipDragRef.current
-          if (drag === null) return
-          chipDragRef.current = null
-          if (typeof drag.node?.releasePointerCapture === 'function' && drag.pointerId !== undefined) {
-            try {
-              drag.node.releasePointerCapture(drag.pointerId)
-            } catch {
-              /* already released */
-            }
-          }
-          try {
-            drag.node?.classList?.remove('dragging')
-          } catch {
-            /* decoration */
-          }
-          setChipDropIndex(null)
-          if (drag.moved === true) {
-            dropChip(drag)
-            return
-          }
-          if (openEditor !== false) runtime.startNudgeEdit(drag.id)
-        }
-
-        /**
-         * Commit the drop. The row was frozen for the whole drag, so the boxes
-         * read at its start are still the ones the pointer was judged against:
-         * the target index is an insertion point among the *other* chips, and the
-         * same index is what the order needs. One commit here, and the layout
-         * effect animates the row into it.
-         */
-        function dropChip(drag) {
-          const node = drag.node
-          let left = null
-          let top = null
-          try {
-            const rect = typeof node?.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null
-            if (rect !== null) {
-              left = rect.left
-              top = rect.top
-            }
-          } catch {
-            left = null
-            top = null
-          }
-          const rest = (drag.boxes ?? []).filter((box) => box.id !== drag.id)
-          const target = drag.target
-          if (rest.length === 0 || target === null || target === undefined || left === null) {
-            settleChipNode(node)
-            return
-          }
-          const live = state.presets.filter((preset) => preset.enabled !== false).map((preset) => preset.id)
-          const current = live.indexOf(drag.id)
-          // Dropping on the slot the chip already occupies changes nothing.
-          if (current < 0 || target === current) {
-            settleChipNode(node)
-            return
-          }
-          chipFlipRef.current = new Map((drag.boxes ?? []).map((box) => [box.id, box]))
-          chipSettleRef.current = { node, left, top }
-          if (node !== undefined && node !== null) node.style.transform = ''
-          const anchor = target < rest.length ? rest[target] : rest[rest.length - 1]
-          if (runtime.movePresetBeside(drag.id, anchor.id, target >= rest.length) !== true) {
-            chipFlipRef.current = null
-            chipSettleRef.current = null
-          }
-        }
 
         /** Hover/focus handlers for the explanation bubble of one control. */
         const tipProps = (key) => ({
@@ -1031,21 +848,21 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
                 activeId: state.presetId,
                 editing,
                 editingId: state.nudgeEditId,
-                caretStyle: chipCaretStyle,
+                caretStyle: chipRow.caretStyle,
                 draftOpen: state.nudgeDraftOpen === true,
                 allCount: state.presets.length,
-                rowRef: chipRowRef,
+                rowRef: chipRow.rowRef,
                 onWrite: (id) => runtime.chipInsert(id),
                 onSend: (id) => runtime.chipSend(id),
                 onEdit: (id) => runtime.startNudgeEdit(id),
                 onMoveBeside: (id, anchorId, after) => runtime.movePresetBeside(id, anchorId, after),
-                onBeginDrag: (event, preset) => beginChipDrag(event, preset),
-                onMoveDrag: moveChipDrag,
-                onEndDrag: (event, openEditor) => endChipDrag(event, openEditor),
+                onBeginDrag: (event, preset) => chipRow.begin(event, preset),
+                onMoveDrag: chipRow.move,
+                onEndDrag: (event, openEditor) => chipRow.end(event, openEditor),
                 onAdd: () => runtime.startNudgeDraft(),
                 onToggleEdit: () => runtime.setNudgeEditing(!editing),
               }),
-              state.nudgeEditId !== null && editingPreset !== null
+              state.nudgeFormFrom !== 'bar' && state.nudgeEditId !== null && editingPreset !== null
                 ? quickInputForm({
                     key: 'quick-edit',
                     t,
@@ -1061,7 +878,7 @@ import { ChipRow, chipCaretAt, chipDragFrom, chipMotionOn, chipRowBoxes, chipShi
                     onCancel: () => runtime.cancelNudgeEdit(),
                   })
                 : null,
-              state.nudgeDraftOpen === true
+              state.nudgeFormFrom !== 'bar' && state.nudgeDraftOpen === true
                 ? quickInputForm({
                     key: 'quick-add',
                     t,

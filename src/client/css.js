@@ -5,7 +5,7 @@
  *
  * Built into `client.js` by `scripts/build.mjs`; edit this file, not the bundle.
  */
-import { ANSWER_COLORS, DEFAULT_ANSWER_COLOR, Z_INDEX } from './constants.js'
+import { ANSWER_COLORS, CHIP_HOLD_MS, DEFAULT_ANSWER_COLOR, Z_INDEX } from './constants.js'
 import { clamp } from './geometry.js'
 
     /**
@@ -34,8 +34,92 @@ import { clamp } from './geometry.js'
       return quick === true ? `${base}\n${OFFICIAL_SELECTION_CSS}` : base
     }
 
+    /**
+     * The `--dn-*` variables every chip and form rule reads: the window
+     * elements declare them, and the composer panel declares them on itself.
+     */
+    const DN_VARS = '--dn-accent:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 78%,var(--dsw-alias-label-primary,#1a1a1a) 22%);--dn-accent-soft:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 14%,transparent);--dn-accent-line:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 38%,transparent);--dn-accent-edge:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 62%,transparent);--dn-line:var(--dsw-alias-border-l1,rgba(127,127,127,.25));--dn-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 28%,transparent);--dn-hover:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 6%,transparent);--dn-note:#8b5cf6;--dn-frame:1px'
+
+    /** Those variables for one host element; the composer panel is such a host. */
+    function varsRule(selector) {
+      return `${selector}{${DN_VARS}}`
+    }
+
+/**
+ * The chip row and the quick-input form. The window row and the input bar's
+ * panel are the same row, so they share one stylesheet; the host element must
+ * carry the `--dn-*` vars (see `varsRule`).
+ */
+    const CHIP_CSS = `
+.dsh-nudge-presets{display:flex;flex-wrap:wrap;gap:6px;position:relative}
+.dsh-nudge-presets-empty{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#8a8a8a)}
+.dsh-nudge-chip{box-sizing:border-box;height:28px;padding:0 12px;border-radius:999px;border:1px solid var(--dn-line);background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);font:inherit;font-size:12px;line-height:1;cursor:pointer;transition:background .15s ease,color .15s ease,border-color .15s ease;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-nudge-chip:hover{border-color:var(--dn-accent-line);color:var(--dsw-alias-label-primary,#1a1a1a);background:var(--dn-accent-soft)}
+.dsh-nudge-chip:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:2px}
+.dsh-nudge-chip.active{background:var(--dn-accent-soft);border-color:var(--dn-accent-line);color:var(--dn-accent);font-weight:600}
+.dsh-nudge-chip.dsh-nudge-chip-add{border-style:dashed;color:var(--dn-accent)}
+.dsh-nudge-chip.dsh-nudge-chip-edit{border-style:dashed;color:var(--dn-accent)}
+/* Turning edit mode on fills the toggle instead of bolding it: a weight
+   change would widen it and reflow the row. */
+.dsh-nudge-chip.dsh-nudge-chip-edit.active{font-weight:inherit}
+.dsh-nudge-swatch{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(15,23,42,.16)}
+/* Edit mode: a chip is a handle and a target, so the pointer owns its motion
+   and text selection stays out of the way. */
+.dsh-nudge-presets.editing .dsh-nudge-chip{touch-action:none}
+.dsh-nudge-presets.editing .dsh-nudge-chip:not(.dsh-nudge-chip-edit):not(.dsh-nudge-chip-add){cursor:grab;user-select:none}
+/* The handle sits in the pill's own left padding, so an editing chip keeps
+   the exact width of the resting chip and the row never rewraps. */
+.dsh-nudge-chip-grip{position:absolute;left:0;top:50%;margin-top:-5px;width:12px;text-align:center;font-size:10px;line-height:1;opacity:.6;pointer-events:none}
+/* The drop caret: where the dragged chip lands. It is the only thing that
+   moves while dragging — the row itself stays frozen. */
+.dsh-nudge-chip-caret{position:absolute;z-index:2;width:3px;border-radius:2px;background:var(--dn-accent);pointer-events:none;animation:dsh-nudge-caret-in .12s ease-out;transition:left .1s ease,top .1s ease,height .1s ease}
+@keyframes dsh-nudge-caret-in{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-caret{animation:none;transition:none}}
+.dsh-nudge-chip.dsh-nudge-chip-drag{position:relative;z-index:1;will-change:transform}
+.dsh-nudge-chip.dsh-nudge-chip-drag.dragging{z-index:3;cursor:grabbing;border-color:var(--dn-accent-line);background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 22px -10px rgba(15,23,42,.55)}
+.dsh-nudge-chip.dsh-nudge-chip-drag.editing{border-color:var(--dn-accent-line);background:var(--dn-accent-soft);color:var(--dn-accent)}
+
+/* A resting chip: the name alone in one pill. A click writes it into the
+   draft; a hold writes it and sends. */
+.dsh-nudge-chip-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:0 12px;-webkit-appearance:none;appearance:none}
+.dsh-nudge-chip-pill .dsh-nudge-chip-label{position:relative;z-index:1;flex:0 1 auto;min-width:0;max-width:4.6em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+/* Charging: a held press fills the pill from the left, and a release before
+   the end empties it again. The fill sits under the label and is clipped by
+   the pill's own rounded box. */
+.dsh-nudge-chip-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dn-accent-soft);pointer-events:none;transition:width .12s ease}
+.dsh-nudge-chip-pill[data-charging='1'] .dsh-nudge-chip-fill,.dsh-nudge-bar-item[data-charging='1'] .dsh-nudge-chip-fill{animation:dsh-nudge-charge ${CHIP_HOLD_MS}ms linear forwards}
+@keyframes dsh-nudge-charge{to{width:100%}}
+@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-fill{transition:none}}
+.dsh-nudge-quick-add{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
+.dsh-nudge-quick-add-field{display:flex;flex-direction:column;gap:4px}
+.dsh-nudge-quick-add input,.dsh-nudge-quick-add textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
+.dsh-nudge-quick-add input{height:30px}
+.dsh-nudge-quick-add textarea{min-height:64px;max-height:132px;line-height:1.5;resize:none;overflow-y:auto}
+.dsh-nudge-quick-add input:focus,.dsh-nudge-quick-add textarea:focus{border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
+/* The in-window editor for one quick input: the add form's shape, its own
+   class so the add block keeps one meaning per selector. */
+.dsh-nudge-quick-edit{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
+.dsh-nudge-quick-edit input,.dsh-nudge-quick-edit textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
+.dsh-nudge-quick-edit input{height:30px}
+.dsh-nudge-quick-edit textarea{min-height:64px;max-height:132px;line-height:1.5;resize:none;overflow-y:auto}
+.dsh-nudge-quick-edit input:focus,.dsh-nudge-quick-edit textarea:focus{border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
+/* The quick-input form: the window's add/edit forms and the composer panel's
+   form are the same form, so they share these rules. */
+.dsh-nudge-field-label{font-size:11px;font-weight:600;letter-spacing:.4px;color:var(--dsw-alias-label-secondary,#6a6a76)}
+.dsh-nudge-annotation-actions{display:flex;justify-content:flex-end;gap:8px}
+.dsh-nudge-btn{height:30px;padding:0 12px;border:1px solid var(--dn-line);border-radius:9px;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
+.dsh-nudge-btn:hover{background:var(--dn-hover)}
+.dsh-nudge-btn.primary{background:var(--dn-accent);border-color:transparent;color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:600}
+.dsh-nudge-btn.primary:hover{filter:brightness(1.05);background:var(--dn-accent)}
+.dsh-nudge-btn.danger{color:var(--dsw-alias-state-error-primary,#c8433c);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 28%,transparent)}
+.dsh-nudge-btn.danger:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 10%,transparent)}
+.dsh-nudge-btn.icon{width:30px;padding:0;font-size:13px;line-height:1}
+.dsh-nudge-btn:disabled{opacity:.4;cursor:default}
+.dsh-nudge-btn:disabled:hover{background:transparent}
+.dsh-nudge-settings-error{color:var(--dsw-alias-state-error-primary,#c8433c);font-size:12px;line-height:1.5}
+`
     const CSS = `
-.dsh-nudge-card,.dsh-nudge-pill,.dsh-nudge-settings,.dsh-nudge-popup{--dn-accent:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 78%,var(--dsw-alias-label-primary,#1a1a1a) 22%);--dn-accent-soft:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 14%,transparent);--dn-accent-line:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 38%,transparent);--dn-accent-edge:color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 62%,transparent);--dn-line:var(--dsw-alias-border-l1,rgba(127,127,127,.25));--dn-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 28%,transparent);--dn-hover:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 6%,transparent);--dn-note:#8b5cf6;--dn-frame:1px}
+.dsh-nudge-card,.dsh-nudge-pill,.dsh-nudge-settings,.dsh-nudge-popup{${DN_VARS}}
 .dsh-nudge-card{position:fixed;z-index:${Z_INDEX};width:min(304px,calc(100vw - 24px));display:flex;flex-direction:column;border-radius:16px;border:var(--dn-frame) solid var(--dn-accent-edge);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);box-shadow:0 1px 2px rgba(15,23,42,.04),0 18px 44px -22px rgba(15,23,42,.3);font:13px/1.55 ui-sans-serif,system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;pointer-events:auto;animation:dsh-nudge-in .18s ease-out}
 @keyframes dsh-nudge-in{from{opacity:0;transform:translateY(-5px) scale(.985)}to{opacity:1;transform:none}}
 .dsh-nudge-title{display:flex;align-items:center;gap:8px;padding:12px 12px 10px 14px;cursor:grab;user-select:none;touch-action:none;border-bottom:1px solid var(--dn-line)}
@@ -68,56 +152,7 @@ import { clamp } from './geometry.js'
 .dsh-nudge-field{display:flex;flex-direction:column;gap:7px;min-width:0}
 .dsh-nudge-field-inline{flex-direction:row;align-items:center;gap:10px}
 .dsh-nudge-field-inline .dsh-nudge-field-label{flex:0 0 auto}
-.dsh-nudge-field-label{font-size:11px;font-weight:600;letter-spacing:.4px;color:var(--dsw-alias-label-secondary,#6a6a76)}
-.dsh-nudge-presets{display:flex;flex-wrap:wrap;gap:6px;position:relative}
-.dsh-nudge-presets-empty{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#8a8a8a)}
-.dsh-nudge-chip{height:28px;padding:0 12px;border-radius:999px;border:1px solid var(--dn-line);background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);font:inherit;font-size:12px;line-height:1;cursor:pointer;transition:background .15s ease,color .15s ease,border-color .15s ease;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-nudge-chip:hover{border-color:var(--dn-accent-line);color:var(--dsw-alias-label-primary,#1a1a1a);background:var(--dn-accent-soft)}
-.dsh-nudge-chip:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:2px}
-.dsh-nudge-chip.active{background:var(--dn-accent-soft);border-color:var(--dn-accent-line);color:var(--dn-accent);font-weight:600}
-.dsh-nudge-chip.dsh-nudge-chip-add{border-style:dashed;color:var(--dn-accent)}
-.dsh-nudge-chip.dsh-nudge-chip-edit{border-style:dashed;color:var(--dn-accent)}
-.dsh-nudge-swatch{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(15,23,42,.16)}
-/* Edit mode: a chip is a handle and a target, so the pointer owns its motion
-   and text selection stays out of the way. */
-.dsh-nudge-presets.editing .dsh-nudge-chip{touch-action:none}
-.dsh-nudge-presets.editing .dsh-nudge-chip:not(.dsh-nudge-chip-edit):not(.dsh-nudge-chip-add){cursor:grab;user-select:none}
-.dsh-nudge-chip-grip{display:inline-block;margin-right:4px;font-size:10px;line-height:1;opacity:.6;pointer-events:none}
-/* The drop caret: where the dragged chip lands. It is the only thing that
-   moves while dragging — the row itself stays frozen. */
-.dsh-nudge-chip-caret{position:absolute;z-index:2;width:3px;border-radius:2px;background:var(--dn-accent);pointer-events:none;animation:dsh-nudge-caret-in .12s ease-out;transition:left .1s ease,top .1s ease,height .1s ease}
-@keyframes dsh-nudge-caret-in{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-caret{animation:none;transition:none}}
-.dsh-nudge-chip.dsh-nudge-chip-drag{position:relative;z-index:1;will-change:transform}
-.dsh-nudge-chip.dsh-nudge-chip-drag.dragging{z-index:3;cursor:grabbing;border-color:var(--dn-accent-line);background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 10px 22px -10px rgba(15,23,42,.55)}
-.dsh-nudge-chip.dsh-nudge-chip-drag.editing{border-color:var(--dn-accent-line);background:var(--dn-accent-soft);color:var(--dn-accent)}
-
-/* A resting chip: the name alone, two halves that show their glyphs on hover. */
-.dsh-nudge-chip-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:0 16px}
-.dsh-nudge-chip-pill .dsh-nudge-chip-label{flex:0 1 auto;min-width:0;max-width:4.6em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
-.dsh-nudge-chip-side{position:absolute;top:1px;bottom:1px;width:calc(50% - 1px);padding:0;border:0;border-radius:999px;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer;transition:background .11s ease}
-.dsh-nudge-chip-side.l{left:1px}
-.dsh-nudge-chip-side.r{right:1px}
-.dsh-nudge-chip-side:hover{background:rgba(15,23,42,.07)}
-.dsh-nudge-chip-side:focus-visible{outline:2px solid var(--dn-accent-line);outline-offset:-1px}
-.dsh-nudge-chip-ico{position:absolute;top:50%;margin-top:-5px;width:10px;height:10px;color:var(--dsw-alias-label-secondary,#5a5a66);opacity:0;transform:scale(.7);pointer-events:none;transition:opacity .11s ease,transform .15s cubic-bezier(.16,1,.3,1)}
-.dsh-nudge-chip-ico.l{left:3px}
-.dsh-nudge-chip-ico.r{right:3px}
-.dsh-nudge-chip:hover .dsh-nudge-chip-ico,.dsh-nudge-chip:focus-within .dsh-nudge-chip-ico{opacity:1;transform:none;color:var(--dsw-alias-label-primary,#1a1a1a)}
-@media (prefers-reduced-motion:reduce){.dsh-nudge-chip-ico{transition:none;transform:none}}
-.dsh-nudge-quick-add{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
-.dsh-nudge-quick-add-field{display:flex;flex-direction:column;gap:4px}
-.dsh-nudge-quick-add input,.dsh-nudge-quick-add textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
-.dsh-nudge-quick-add input{height:30px}
-.dsh-nudge-quick-add textarea{min-height:64px;max-height:132px;line-height:1.5;resize:none;overflow-y:auto}
-.dsh-nudge-quick-add input:focus,.dsh-nudge-quick-add textarea:focus{border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
-/* The in-window editor for one quick input: the add form's shape, its own
-   class so the add block keeps one meaning per selector. */
-.dsh-nudge-quick-edit{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--dn-accent-line);border-radius:12px;background:var(--dn-accent-soft)}
-.dsh-nudge-quick-edit input,.dsh-nudge-quick-edit textarea{width:100%;box-sizing:border-box;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;padding:6px 9px;outline:none}
-.dsh-nudge-quick-edit input{height:30px}
-.dsh-nudge-quick-edit textarea{min-height:64px;max-height:132px;line-height:1.5;resize:none;overflow-y:auto}
-.dsh-nudge-quick-edit input:focus,.dsh-nudge-quick-edit textarea:focus{border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
+${CHIP_CSS}
 .dsh-nudge-ask{height:38px;border:0;border-radius:11px;cursor:pointer;font:inherit;font-size:13px;font-weight:600;letter-spacing:.2px;color:var(--dsw-alias-label-primary-inverted,#fff);background:var(--dn-accent);box-shadow:0 8px 20px -10px color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 55%,transparent);transition:filter .15s ease,transform .1s ease,box-shadow .15s ease}
 .dsh-nudge-ask:hover{filter:brightness(1.05);box-shadow:0 10px 24px -10px color-mix(in srgb,var(--dsw-static-deepseek-450,#5686fe) 65%,transparent)}
 .dsh-nudge-ask:active{transform:translateY(1px)}
@@ -179,9 +214,7 @@ import { clamp } from './geometry.js'
 .dsh-nudge-popup-row .dsh-nudge-edit-delete:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 10%,transparent)}
 .dsh-nudge-annotation-input{width:100%;box-sizing:border-box;min-height:34px;field-sizing:content;max-height:132px;resize:none;overflow-y:auto;border:1px solid var(--dn-line);border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:13px;line-height:20px;padding:7px 10px}
 .dsh-nudge-annotation-input:disabled{opacity:.6;cursor:not-allowed}
-.dsh-nudge-btn:disabled{opacity:.45;cursor:default}
 .dsh-nudge-annotation-input:focus{outline:none;border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
-.dsh-nudge-annotation-actions{display:flex;justify-content:flex-end;gap:8px}
 .dsh-nudge-annotations-count{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dn-accent-soft);color:var(--dn-accent);font-size:10px;line-height:16px;text-align:center}
 /* One fixed-height tray: rows scroll inside it, so adding a note never grows
    the floating window. The guide line and the action row keep their own rows. */
@@ -380,15 +413,6 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
 .dsh-nudge-tip-draft textarea{width:100%;box-sizing:border-box;min-height:64px;max-height:min(240px,32vh);overflow-y:auto;border:1px solid var(--dn-line);border-radius:9px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;line-height:1.55;padding:8px 10px;transition:border-color .15s ease,box-shadow .15s ease}
 .dsh-nudge-tip-draft textarea:focus{outline:none;border-color:var(--dn-accent-line);box-shadow:0 0 0 3px var(--dn-accent-soft)}
 .dsh-nudge-tip-draft .dsh-nudge-btn{align-self:flex-start}
-.dsh-nudge-btn{height:30px;padding:0 12px;border:1px solid var(--dn-line);border-radius:9px;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);font:inherit;font-size:12px;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
-.dsh-nudge-btn:hover{background:var(--dn-hover)}
-.dsh-nudge-btn.primary{background:var(--dn-accent);border-color:transparent;color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:600}
-.dsh-nudge-btn.primary:hover{filter:brightness(1.05);background:var(--dn-accent)}
-.dsh-nudge-btn.danger{color:var(--dsw-alias-state-error-primary,#c8433c);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 28%,transparent)}
-.dsh-nudge-btn.danger:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c8433c) 10%,transparent)}
-.dsh-nudge-btn.icon{width:30px;padding:0;font-size:13px;line-height:1}
-.dsh-nudge-btn:disabled{opacity:.4;cursor:default}
-.dsh-nudge-btn:disabled:hover{background:transparent}
 .dsh-nudge-settings-group,.dsh-nudge-stats-group{display:flex;flex-direction:column;gap:7px;padding:12px;border-radius:12px;border:1px solid var(--dn-line);background:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 3%,transparent)}
 /* A setting that is one control wide enough to sit on a single row: label on
    the left, its choices on the right, no separate description line. */
@@ -398,7 +422,6 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
 /* The stats board is the page's hero: slightly raised, and a container so the
    chart/ranking split only kicks in when the panel is actually wide enough. */
 .dsh-nudge-stats-group{container-type:inline-size;container-name:dsh-nudge-stats;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 1px 2px rgba(15,23,42,.04)}
-.dsh-nudge-settings-error{color:var(--dsw-alias-state-error-primary,#c8433c);font-size:12px;line-height:1.5}
 .dsh-nudge-tip{position:fixed;z-index:${Z_INDEX + 2};box-sizing:border-box;padding:7px 10px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#1a1a1a) 92%,#000);color:#fff;font:12px/1.45 ui-sans-serif,system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 10px 26px -8px rgba(15,23,42,.45);pointer-events:none;animation:dsh-nudge-tip-in .12s ease-out}
 @keyframes dsh-nudge-tip-in{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
 .dsh-nudge-tip-head{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
@@ -408,4 +431,4 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
 @media (prefers-reduced-motion:reduce){.dsh-nudge-tip{animation:none}}
 `.trim()
 
-export { OFFICIAL_SELECTION_CSS, viewCss, CSS }
+export { OFFICIAL_SELECTION_CSS, viewCss, CSS, CHIP_CSS, varsRule }
