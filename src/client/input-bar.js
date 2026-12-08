@@ -58,6 +58,10 @@ import { quickInputForm } from './view-parts.js'
 .dsh-nudge-bar-fork:hover:not(:disabled){background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
 .dsh-nudge-bar-fork:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
 .dsh-nudge-bar-fork:disabled{opacity:.45;cursor:default}
+/* The skills entry: the list button's seat, opening the shell's Skills page. */
+.dsh-nudge-bar-skills{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease}
+.dsh-nudge-bar-skills:hover{background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.dsh-nudge-bar-skills:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
 /* The panel's search box: the caret lands here as the panel opens, so a
    couple of keys narrow the list. */
 .dsh-nudge-bar-search{box-sizing:border-box;width:100%;height:26px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12px;outline:none}
@@ -96,6 +100,8 @@ import { quickInputForm } from './view-parts.js'
     const LIST_ICON = 'M2 3h8M2 6h8M2 9h8'
     /** A stem leaving a branch: the session this row cuts off. */
     const FORK_ICON = 'M3 2.2v7.6M3 6.4h3.1a2.4 2.4 0 0 0 2.4-2.4V2.2'
+    /** A star: the skills entry that opens the Skills page in Settings. */
+    const SKILLS_ICON = 'M6 1.7l1.15 2.85 3.05.25-2.3 2 .7 2.95L6 8.35 3.4 9.75l.7-2.95-2.3-2 3.05-.25z'
 
     /**
      * The prompts on the composer's own left row. The left half of a pill
@@ -234,6 +240,20 @@ import { quickInputForm } from './view-parts.js'
           },
           glyph('dsh-nudge-bar-fork-ico', FORK_ICON),
         )
+        // The skills entry opens the shell Settings on the Skills page; it
+        // rides the row whether or not the window has prompts to show.
+        const skills = h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsh-nudge-bar-skills',
+            'aria-label': runtime.text('openSkills'),
+            title: runtime.text('openSkills'),
+            onMouseDown: keepFocus,
+            onClick: () => runtime.openSkillsSettings(),
+          },
+          glyph('dsh-nudge-bar-skills-ico', SKILLS_ICON),
+        )
         if (presets.length === 0) {
           return h(
             'div',
@@ -243,6 +263,7 @@ import { quickInputForm } from './view-parts.js'
             },
             h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
             fork,
+            skills,
           )
         }
         // One pill per prompt: a click writes it into the draft, a hold sends.
@@ -455,6 +476,7 @@ import { quickInputForm } from './view-parts.js'
             ),
           ),
           fork,
+          skills,
         )
       }
     }

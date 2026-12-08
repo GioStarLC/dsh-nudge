@@ -1180,6 +1180,23 @@ function expandTree(node) {
   check('settings nav selects our section', JSON.stringify(clicked), '["nudge"]')
 }
 
+// --- the composer row's skills entry: Settings on the Skills page --------
+{
+  const booted = await boot({})
+  const clicked = []
+  const panel = {
+    querySelectorAll: () => [
+      { textContent: '通用', click: () => clicked.push('general') },
+      { textContent: '技能', click: () => clicked.push('skills') },
+    ],
+  }
+  booted.sandbox.document = {
+    querySelector: (selector) => (selector === '[data-shortcut-modal="settings"]' ? panel : null),
+  }
+  check('open skills on an already open panel', await booted.runtime.openSkillsSettings(), true)
+  check('skills nav selects the skills section', JSON.stringify(clicked), '["skills"]')
+}
+
 {
   const booted = await boot({})
   const calls = []
@@ -2837,6 +2854,12 @@ function countedFlowItem(key, text, counter) {
   const bar = entry.Component()
   const chips = findAllByClass(bar, 'dsh-nudge-bar-chip')
   check('input bar: the pinned prompt is a chip', chips[0]?.children?.[0], first.label)
+  check('input bar: the skills entry rides the row', Boolean(findByClass(bar, 'dsh-nudge-bar-skills')), true)
+  check(
+    'input bar: the skills entry opens settings',
+    typeof findByClass(bar, 'dsh-nudge-bar-skills')?.props?.onClick,
+    'function',
+  )
 
   const writes = []
   booted.runtime.attachComposer({ readDraft: () => '已有内容', setDraft: (value) => writes.push(value) })
@@ -2855,6 +2878,11 @@ function countedFlowItem(key, text, counter) {
     'input bar: no chip without a pin',
     (findAllByClass(entry.Component(), 'dsh-nudge-bar-chip') ?? []).length,
     0,
+  )
+  check(
+    'input bar: the skills entry stays with nothing pinned',
+    Boolean(findByClass(entry.Component(), 'dsh-nudge-bar-skills')),
+    true,
   )
   check('input bar: window place back on', booted.runtime.setPresetEnabled(first.id, true), true)
 

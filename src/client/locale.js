@@ -193,6 +193,9 @@
       settingsHead: '设置',
       back: '返回',
       openSettings: '打开设置',
+      /** dsh-skills-manager's settings section label; the jump matches this row. */
+      skillsSection: '技能',
+      openSkills: '在设置里打开技能页',
     }
 
     const EN = {
@@ -383,6 +386,8 @@
       settingsHead: 'Settings',
       back: 'Back',
       openSettings: 'Open settings',
+      skillsSection: 'Skills',
+      openSkills: 'Open the Skills page in settings',
     }
 
     // ---------------------------------------------------------------------

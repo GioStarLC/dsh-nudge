@@ -2033,6 +2033,10 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
 .dsh-nudge-bar-fork:hover:not(:disabled){background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
 .dsh-nudge-bar-fork:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
 .dsh-nudge-bar-fork:disabled{opacity:.45;cursor:default}
+/* The skills entry: the list button's seat, opening the shell's Skills page. */
+.dsh-nudge-bar-skills{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#5a5a66);cursor:pointer;transition:background 110ms ease,color 110ms ease,border-color 110ms ease}
+.dsh-nudge-bar-skills:hover{background:var(--dn-hover,rgba(127,127,127,.12));border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.38));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.dsh-nudge-bar-skills:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5686fe);outline-offset:-1px}
 /* The panel's search box: the caret lands here as the panel opens, so a
    couple of keys narrow the list. */
 .dsh-nudge-bar-search{box-sizing:border-box;width:100%;height:26px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12px;outline:none}
@@ -2071,6 +2075,8 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
     const LIST_ICON = 'M2 3h8M2 6h8M2 9h8';
     /** A stem leaving a branch: the session this row cuts off. */
     const FORK_ICON = 'M3 2.2v7.6M3 6.4h3.1a2.4 2.4 0 0 0 2.4-2.4V2.2';
+    /** A star: the skills entry that opens the Skills page in Settings. */
+    const SKILLS_ICON = 'M6 1.7l1.15 2.85 3.05.25-2.3 2 .7 2.95L6 8.35 3.4 9.75l.7-2.95-2.3-2 3.05-.25z';
 
     /**
      * The prompts on the composer's own left row. The left half of a pill
@@ -2209,6 +2215,20 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
           },
           glyph('dsh-nudge-bar-fork-ico', FORK_ICON),
         );
+        // The skills entry opens the shell Settings on the Skills page; it
+        // rides the row whether or not the window has prompts to show.
+        const skills = h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsh-nudge-bar-skills',
+            'aria-label': runtime.text('openSkills'),
+            title: runtime.text('openSkills'),
+            onMouseDown: keepFocus,
+            onClick: () => runtime.openSkillsSettings(),
+          },
+          glyph('dsh-nudge-bar-skills-ico', SKILLS_ICON),
+        );
         if (presets.length === 0) {
           return h(
             'div',
@@ -2218,6 +2238,7 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
             },
             h('style', { key: 'dsh-nudge-bar-css' }, INPUT_BAR_CSS + varsRule('.dsh-nudge-input-bar') + CHIP_CSS),
             fork,
+            skills,
           )
         }
         // One pill per prompt: a click writes it into the draft, a hold sends.
@@ -2430,6 +2451,7 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
             ),
           ),
           fork,
+          skills,
         )
       }
     }
@@ -2629,6 +2651,9 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
       settingsHead: '设置',
       back: '返回',
       openSettings: '打开设置',
+      /** dsh-skills-manager's settings section label; the jump matches this row. */
+      skillsSection: '技能',
+      openSkills: '在设置里打开技能页',
     };
 
     const EN = {
@@ -2819,6 +2844,8 @@ body:has(.dsh-nudge-settings) [data-shortcut-modal="settings"]{height:auto;min-h
       settingsHead: 'Settings',
       back: 'Back',
       openSettings: 'Open settings',
+      skillsSection: 'Skills',
+      openSkills: 'Open the Skills page in settings',
     };
 
 /**
@@ -7696,38 +7723,60 @@ function createDelivery({ ctx, getState, setState, text }) {
        * different `sectionTitle` (and its own `onDiag` / `onFallback`) — the
        * routing, the receipts and the escalation order come for free.
        */
-      let settingsJump;
-      let settingsJumpLoad;
+      let jumpChunk;
+      const jumps = new Map();
 
-      /** Fetch (once) and wire the driver; a failed fetch is retried by the next press. */
-      function loadSettingsJump() {
-        if (settingsJump !== undefined) return Promise.resolve(settingsJump)
-        if (settingsJumpLoad !== undefined) return settingsJumpLoad
+      /** Fetch the chunk once; a failed fetch is retried by the next press. */
+      function loadJumpChunk() {
+        if (jumpChunk !== undefined) return jumpChunk
         const fail = (error) => {
-          settingsJumpLoad = undefined;
+          jumpChunk = undefined;
           console.warn('[dsh-nudge] settings jump chunk unavailable', error);
           return undefined
         };
         try {
           if (typeof require?.async !== 'function') throw new Error('this shell has no chunk loader')
-          settingsJumpLoad = require
-            .async('./client.settings-jump.js')
-            .then((chunk) => {
-              settingsJump = chunk.createSettingsJump({
-                getShortcuts: () => ctx.get?.('shortcuts'),
-                getSlots: () => ctx.slots,
-                sectionTitle: () => text('settingsTitle'),
-                onDiag: (entry) => recordSettingsDiag(entry),
-                onFallback: () => setState({ settingsOpen: true }),
-              });
-              return settingsJump
-            })
-            .catch(fail);
+          jumpChunk = require.async('./client.settings-jump.js').catch(fail);
         } catch (error) {
           return Promise.resolve(fail(error))
         }
-        return settingsJumpLoad
+        return jumpChunk
       }
+
+      /** The driver for one jump target, built over the shared chunk. */
+      function loadJump(key, target) {
+        const known = jumps.get(key);
+        if (known !== undefined) return Promise.resolve(known)
+        return loadJumpChunk().then((chunk) => {
+          if (chunk === undefined) return undefined
+          const jump = chunk.createSettingsJump({
+            getShortcuts: () => ctx.get?.('shortcuts'),
+            getSlots: () => ctx.slots,
+            sectionTitle: target.sectionTitle,
+            onDiag: (entry) => recordSettingsDiag(entry),
+            onFallback: target.onFallback,
+          });
+          jumps.set(key, jump);
+          return jump
+        })
+      }
+
+      /** This plugin's own settings form: the fallback the gear always had. */
+      const OWN_SECTION = {
+        sectionTitle: () => text('settingsTitle'),
+        onFallback: () => setState({ settingsOpen: true }),
+      };
+
+      /**
+       * The Skills page belongs to dsh-skills-manager, which registers its
+       * settings section under its own label and exposes no jump API, so the
+       * row is matched by that label. Nothing in this window stands in for
+       * another plugin's page, so a shell with no seam simply does not jump.
+       */
+      const SKILLS_SECTION = {
+        sectionTitle: () => text('skillsSection'),
+        onFallback: () => {},
+      };
 
       /**
        * Open Settings on this plugin's section.
@@ -7738,7 +7787,7 @@ function createDelivery({ ctx, getState, setState, text }) {
        * gear is never dead.
        */
       async function openSettings() {
-        const jump = await loadSettingsJump();
+        const jump = await loadJump('settings', OWN_SECTION);
         if (jump === undefined) {
           recordSettingsDiag({ event: 'chunk', error: 'unavailable' });
           setState({ settingsOpen: true });
@@ -7747,19 +7796,30 @@ function createDelivery({ ctx, getState, setState, text }) {
         return jump.open()
       }
 
+      /** Open Settings on the Skills page (dsh-skills-manager's section). */
+      async function openSkillsSettings() {
+        const jump = await loadJump('skills', SKILLS_SECTION);
+        if (jump === undefined) {
+          recordSettingsDiag({ event: 'chunk', error: 'unavailable' });
+          return false
+        }
+        return jump.open()
+      }
+
       /** Drop a pending verification (dispose, or a second press of the gear). */
       function stopSettingsWait() {
-        if (settingsJump !== undefined) settingsJump.cancel();
+        for (const jump of jumps.values()) jump.cancel();
       }
 
       /** What the running page says about the shell's settings seams (diagnostics). */
       function probeSettings() {
-        return settingsJump === undefined ? { pending: true } : settingsJump.probe()
+        const jump = jumps.get('settings');
+        return jump === undefined ? { pending: true } : jump.probe()
       }
 
       /** Record the seam sample once the chunk has arrived (mount-time probe). */
       function probeSettingsSeams() {
-        loadSettingsJump().then((jump) => {
+        loadJump('settings', OWN_SECTION).then((jump) => {
           recordSettingsDiag(
             jump === undefined
               ? { event: 'mount', error: 'chunk-unavailable' }
@@ -7796,13 +7856,11 @@ function createDelivery({ ctx, getState, setState, text }) {
       }
 
       return {
-        settingsJump,
-        settingsJumpLoad,
         recordUiDiag,
         recordSettingsDiag,
         recordAnchorMiss,
-        loadSettingsJump,
         openSettings,
+        openSkillsSettings,
         stopSettingsWait,
         probeSettings,
         probeSettingsSeams,
@@ -8790,13 +8848,11 @@ function createDelivery({ ctx, getState, setState, text }) {
         onPopupDismiss,
       });
       const {
-        settingsJump,
-        settingsJumpLoad,
         recordUiDiag,
         recordSettingsDiag,
         recordAnchorMiss,
-        loadSettingsJump,
         openSettings,
+        openSkillsSettings,
         stopSettingsWait,
         probeSettings,
         probeSettingsSeams,
@@ -8932,6 +8988,8 @@ function createDelivery({ ctx, getState, setState, text }) {
         moveTo,
         saveUi,
         openSettings,
+        /** The composer row's skills entry: Settings on the Skills page. */
+        openSkillsSettings,
         closeSettings,
         /** One sample of the shell's settings seams, kept in the durable record. */
         probeSettingsSeams,

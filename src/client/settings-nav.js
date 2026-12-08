@@ -86,37 +86,59 @@ import { readJson, storage } from './storage.js'
        * different `sectionTitle` (and its own `onDiag` / `onFallback`) — the
        * routing, the receipts and the escalation order come for free.
        */
-      let settingsJump
-      let settingsJumpLoad
+      let jumpChunk
+      const jumps = new Map()
 
-      /** Fetch (once) and wire the driver; a failed fetch is retried by the next press. */
-      function loadSettingsJump() {
-        if (settingsJump !== undefined) return Promise.resolve(settingsJump)
-        if (settingsJumpLoad !== undefined) return settingsJumpLoad
+      /** Fetch the chunk once; a failed fetch is retried by the next press. */
+      function loadJumpChunk() {
+        if (jumpChunk !== undefined) return jumpChunk
         const fail = (error) => {
-          settingsJumpLoad = undefined
+          jumpChunk = undefined
           console.warn('[dsh-nudge] settings jump chunk unavailable', error)
           return undefined
         }
         try {
           if (typeof require?.async !== 'function') throw new Error('this shell has no chunk loader')
-          settingsJumpLoad = require
-            .async('./client.settings-jump.js')
-            .then((chunk) => {
-              settingsJump = chunk.createSettingsJump({
-                getShortcuts: () => ctx.get?.('shortcuts'),
-                getSlots: () => ctx.slots,
-                sectionTitle: () => text('settingsTitle'),
-                onDiag: (entry) => recordSettingsDiag(entry),
-                onFallback: () => setState({ settingsOpen: true }),
-              })
-              return settingsJump
-            })
-            .catch(fail)
+          jumpChunk = require.async('./client.settings-jump.js').catch(fail)
         } catch (error) {
           return Promise.resolve(fail(error))
         }
-        return settingsJumpLoad
+        return jumpChunk
+      }
+
+      /** The driver for one jump target, built over the shared chunk. */
+      function loadJump(key, target) {
+        const known = jumps.get(key)
+        if (known !== undefined) return Promise.resolve(known)
+        return loadJumpChunk().then((chunk) => {
+          if (chunk === undefined) return undefined
+          const jump = chunk.createSettingsJump({
+            getShortcuts: () => ctx.get?.('shortcuts'),
+            getSlots: () => ctx.slots,
+            sectionTitle: target.sectionTitle,
+            onDiag: (entry) => recordSettingsDiag(entry),
+            onFallback: target.onFallback,
+          })
+          jumps.set(key, jump)
+          return jump
+        })
+      }
+
+      /** This plugin's own settings form: the fallback the gear always had. */
+      const OWN_SECTION = {
+        sectionTitle: () => text('settingsTitle'),
+        onFallback: () => setState({ settingsOpen: true }),
+      }
+
+      /**
+       * The Skills page belongs to dsh-skills-manager, which registers its
+       * settings section under its own label and exposes no jump API, so the
+       * row is matched by that label. Nothing in this window stands in for
+       * another plugin's page, so a shell with no seam simply does not jump.
+       */
+      const SKILLS_SECTION = {
+        sectionTitle: () => text('skillsSection'),
+        onFallback: () => {},
       }
 
       /**
@@ -128,7 +150,7 @@ import { readJson, storage } from './storage.js'
        * gear is never dead.
        */
       async function openSettings() {
-        const jump = await loadSettingsJump()
+        const jump = await loadJump('settings', OWN_SECTION)
         if (jump === undefined) {
           recordSettingsDiag({ event: 'chunk', error: 'unavailable' })
           setState({ settingsOpen: true })
@@ -137,19 +159,30 @@ import { readJson, storage } from './storage.js'
         return jump.open()
       }
 
+      /** Open Settings on the Skills page (dsh-skills-manager's section). */
+      async function openSkillsSettings() {
+        const jump = await loadJump('skills', SKILLS_SECTION)
+        if (jump === undefined) {
+          recordSettingsDiag({ event: 'chunk', error: 'unavailable' })
+          return false
+        }
+        return jump.open()
+      }
+
       /** Drop a pending verification (dispose, or a second press of the gear). */
       function stopSettingsWait() {
-        if (settingsJump !== undefined) settingsJump.cancel()
+        for (const jump of jumps.values()) jump.cancel()
       }
 
       /** What the running page says about the shell's settings seams (diagnostics). */
       function probeSettings() {
-        return settingsJump === undefined ? { pending: true } : settingsJump.probe()
+        const jump = jumps.get('settings')
+        return jump === undefined ? { pending: true } : jump.probe()
       }
 
       /** Record the seam sample once the chunk has arrived (mount-time probe). */
       function probeSettingsSeams() {
-        loadSettingsJump().then((jump) => {
+        loadJump('settings', OWN_SECTION).then((jump) => {
           recordSettingsDiag(
             jump === undefined
               ? { event: 'mount', error: 'chunk-unavailable' }
@@ -186,13 +219,11 @@ import { readJson, storage } from './storage.js'
       }
 
       return {
-        settingsJump,
-        settingsJumpLoad,
         recordUiDiag,
         recordSettingsDiag,
         recordAnchorMiss,
-        loadSettingsJump,
         openSettings,
+        openSkillsSettings,
         stopSettingsWait,
         probeSettings,
         probeSettingsSeams,

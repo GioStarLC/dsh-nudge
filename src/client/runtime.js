@@ -614,13 +614,11 @@ import { readJson } from './storage.js'
         onPopupDismiss,
       })
       const {
-        settingsJump,
-        settingsJumpLoad,
         recordUiDiag,
         recordSettingsDiag,
         recordAnchorMiss,
-        loadSettingsJump,
         openSettings,
+        openSkillsSettings,
         stopSettingsWait,
         probeSettings,
         probeSettingsSeams,
@@ -756,6 +754,8 @@ import { readJson } from './storage.js'
         moveTo,
         saveUi,
         openSettings,
+        /** The composer row's skills entry: Settings on the Skills page. */
+        openSkillsSettings,
         closeSettings,
         /** One sample of the shell's settings seams, kept in the durable record. */
         probeSettingsSeams,
